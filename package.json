@@ -1,6 +1,6 @@
 {
   "name": "agy-family-quota",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Antigravity 家庭组周额度统计补充插件：纯本地解析会话 Token，支持零账号端到端加密家庭同步与中英文切换。/ Antigravity family weekly quota tracker plugin.",
   "type": "module",
   "private": false,

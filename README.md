@@ -2,7 +2,7 @@
 
 # agy-family-quota（Antigravity 家庭周额度统计插件）
 
-[![Version](https://img.shields.io/badge/version-v0.6.0-38bdf8.svg)](https://github.com/MuChunVFX121/agy-family-quota)
+[![Version](https://img.shields.io/badge/version-v0.7.0-38bdf8.svg)](https://github.com/MuChunVFX121/agy-family-quota)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.5-339933.svg)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-zero-a78bfa.svg)](#架构与隐私安全说明)
@@ -59,8 +59,8 @@
 | :--- | :---: | :---: |
 | 本机 Token 消耗按周 / 5h 窗口精确统计 | 支持 | 支持 |
 | 零账号 `AES-256-GCM` 端到端加密家庭互看 | 支持 | 支持 |
-| 手动填入剩余%校准全员周额度占比 | 支持 | 自动读取实时采样，免手填 |
-| 7d / 5h 官方剩余比例与精确重置倒计时 | — | 自动复用实时采样数据 |
+| 7d / 5h 官方剩余比例与精确重置倒计时 | **原生自采样，空白可用** | 自动择优互用最新采样 |
+| 自动换算全员周额度占比 %（全员 + 剩余 = 100%） | 支持 | 支持 |
 | 顶部工具栏实时进度圆环 + 悬浮弹窗 | 支持 | 支持（自动停靠 `5h` 指标左侧） |
 | 实时当月结算占比、历史周报与累计总统计 | 支持 | 支持 |
 

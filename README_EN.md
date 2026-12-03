@@ -2,7 +2,7 @@
 
 # agy-family-quota (Antigravity Family Weekly Quota Tracker)
 
-[![Version](https://img.shields.io/badge/version-v0.6.0-38bdf8.svg)](https://github.com/MuChunVFX121/agy-family-quota)
+[![Version](https://img.shields.io/badge/version-v0.7.0-38bdf8.svg)](https://github.com/MuChunVFX121/agy-family-quota)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.5-339933.svg)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-zero-a78bfa.svg)](#architecture-security--privacy)
@@ -59,8 +59,8 @@ An **account-free, zero-backend, zero-dependency** companion plugin for **Antigr
 | :--- | :---: | :---: |
 | Local token aggregation across 7d & 5h windows | Yes | Yes |
 | Account-free `AES-256-GCM` E2E encrypted family sync | Yes | Yes |
-| Manual remaining % calibration for group share math | Yes | Automatic live sampling |
-| Live 7d & 5h remaining % + exact reset countdowns | — | Automatically reused |
+| Live 7d & 5h remaining % + exact reset countdowns | **Yes (Native Self-Sampling)** | Auto-selects freshest sample |
+| Group weekly quota share math (members + left = 100%) | Yes | Yes |
 | Topbar progress ring & compact popover UI | Yes | Yes (docked left of `5h` badge) |
 | Live monthly settlement, weekly & all-time history | Yes | Yes |
 

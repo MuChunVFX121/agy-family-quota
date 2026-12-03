@@ -7,14 +7,15 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { fields, string } from '../lib/protobuf.mjs';
 import { scanAllConversationRequests, classifyPool } from '../lib/conversations.mjs';
-import { readPowertoolsWeeklyPools, WEEKLY_MS } from '../lib/powertools-reader.mjs';
+import { readPowertoolsWeeklyPools, readMergedQuotaPools, WEEKLY_MS } from '../lib/powertools-reader.mjs';
 import {
   buildPersonalWeeklyReport,
   mergeFamilyReports,
   aggregateMonthlyArchives,
   computeMetricTokens,
   formatGroupSummaryText,
-  formatMonthlySummaryText
+  formatMonthlySummaryText,
+  resolveWeekKey
 } from '../lib/calculator.mjs';
 import { encodeWeeklyToken, decodeWeeklyToken } from '../lib/token-codec.mjs';
 import { getDevToolsPortFile } from '../lib/paths.mjs';
@@ -25,6 +26,7 @@ import {
   decodeBindCode,
   encryptTokenPayload,
   decryptTokenPayload,
+  resolveCanonicalWeekKey,
   syncFamilyRoom,
   createSyncScheduler
 } from '../lib/family-sync.mjs';
@@ -711,6 +713,76 @@ test('双池综合当月结算占比、同步自动快照去重与零归档实�
     assert.equal(hist.monthly.includesLiveWeek, true);
     assert.equal(hist.total.weekCount, 1);
     assert.equal(hist.total.isAllTime, true);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('空白纯净 Antigravity 原生 7d/5h 自采样、稳定周标识与混合家庭周对齐', async () => {
+  // 1) 无 resetTime 时周一和周五在同一 ISO 周，得到同一 weekKey（周日）
+  const mon = Date.UTC(2026, 11, 7, 10, 0, 0); // 2026-12-07 Monday
+  const fri = Date.UTC(2026, 11, 11, 22, 0, 0); // 2026-12-11 Friday
+  assert.equal(resolveWeekKey(null, mon), '2026-12-13');
+  assert.equal(resolveWeekKey(null, fri), '2026-12-13');
+
+  // 2) 统一家庭标准周标识：哪怕有空白未采样成员，仍统一归入有 resetTime 的正式周
+  const officialReset = Date.UTC(2026, 11, 10, 8, 0, 0);
+  const canonicalWk = resolveCanonicalWeekKey([
+    { weekKey: '2026-12-13', pools: { gemini: { reset: null } } },
+    { weekKey: '2026-12-10', pools: { gemini: { reset: officialReset } } }
+  ], '2026-12-13');
+  assert.equal(canonicalWk, '2026-12-10');
+
+  // 3) 完全没有 agy-powertools 目录的空白沙盒下，调用 quota.observe 后 overview 应完整返回 7d + 5h
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-fq-native-'));
+  try {
+    const appDataDir = join(tmp, 'app');
+    const pluginDataDir = join(tmp, 'plugin-data');
+    mkdirSync(appDataDir, { recursive: true });
+    mkdirSync(pluginDataDir, { recursive: true });
+
+    const handler = createHostActionHandler({
+      env: { ...process.env, ANTIGRAVITY_APP_DATA_DIR: appDataDir, AGY_FAMILY_QUOTA_DATA_DIR: pluginDataDir },
+      home: tmp
+    });
+
+    const reset7d = Date.now() + 5 * 86400_000;
+    const reset5h = Date.now() + 3 * 3600_000;
+    const obsRes = await handler('quota.observe', {
+      groups: [
+        {
+          displayName: 'Gemini Pro',
+          buckets: [
+            { bucketId: 'secret@gmail.com::gemini-weekly', window: 'weekly', remainingFraction: 0.78, resetTimeMs: reset7d },
+            { bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.65, resetTimeMs: reset5h }
+          ]
+        },
+        {
+          displayName: 'Claude / GPT',
+          buckets: [
+            { bucketId: '3p-weekly', window: 'weekly', remainingFraction: 0.90, resetTimeMs: reset7d }
+          ]
+        }
+      ]
+    });
+    assert.equal(obsRes.ok, true);
+    assert.equal(obsRes.observedCount, 3);
+
+    // 确认落盘文件中绝不包含邮箱前缀
+    const savedRaw = readFileSync(join(pluginDataDir, 'quota-samples.json'), 'utf8');
+    assert.ok(!savedRaw.includes('secret@gmail.com'));
+
+    const merged = readMergedQuotaPools({ pluginDataDir, powertoolsDataDir: join(tmp, 'nonexistent-pt') });
+    assert.equal(merged.available, true);
+    assert.equal(merged.source, 'native');
+    assert.equal(merged.pools.length, 2);
+    assert.equal(merged.fiveHourPools.length, 1);
+
+    const ov = await handler('overview', {});
+    assert.equal(ov.report.powertoolsAvailable, true);
+    const geminiPool = ov.report.detailedPools.find(p => p.key === 'gemini');
+    assert.ok(Math.abs(geminiPool.remainingPct - 78) < 0.01);
+    assert.ok(Math.abs(geminiPool.fiveHour.remainingPct - 65) < 0.01);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
