@@ -2,42 +2,92 @@
 
 # agy-family-quota (Antigravity Family Weekly Quota Tracker)
 
-A zero-account, zero-backend, zero-dependency companion plugin for **Antigravity Family Groups**. Each family member installs it locally to measure their **% share of the weekly quota pool (100%)**. Simply paste a **`FGR1:...` family bind code** once so members can view each other's live weekly consumption via local E2E encryption.
+[![Version](https://img.shields.io/badge/version-v0.5.0-38bdf8.svg)](https://github.com/p1218860560-png/agy-family-quota)
+[![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](./LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.5-339933.svg)](https://nodejs.org/)
+[![Dependencies](https://img.shields.io/badge/dependencies-zero-a78bfa.svg)](#architecture-security--privacy)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-64748b.svg)](#quick-install)
 
-> Fully decoupled from `agy-powertools`: runs standalone on a fresh Antigravity install, and automatically reuses `agy-powertools` weekly quota remaining % & cycle timestamps (plus mounts a live badge at the far left of the top toolbar) when present.
+An **account-free, zero-backend, zero-dependency** companion plugin for **Antigravity / Google One Family Groups & small teams**. Every member tracks their local token consumption as an **exact % share of the shared weekly quota pool (100%)** alongside 5-hour window status—then pastes one **`FGR1:...` family bind code** to view each other's live weekly breakdown via local end-to-end encryption.
+
+> Fully decoupled from `agy-powertools`: runs standalone on a fresh Antigravity install, and automatically reuses `agy-powertools` weekly & 5h quota sampling (plus mounts a live badge at the far left of the top toolbar) whenever present.
+
+---
+
+## UI Preview
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/images/preview-family-sync-en.png" alt="Family Sync view showing multi-member weekly quota percentages" width="460" /><br/>
+      <sub><b>Family Sync</b>: Account-free E2E encrypted multi-member weekly shares</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/images/preview-my-week.png" alt="My Week view showing 7d weekly and 5h window progress bars" width="460" /><br/>
+      <sub><b>My Week</b>: Dual 7d + 5h progress bars, reset countdowns & local estimate</sub>
+    </td>
+  </tr>
+</table>
+
+> Previews use fictional sample data and contain no real account details or live bind codes.
 
 ---
 
 ## Key Features
 
-1. **Account-Free End-to-End Encrypted Family Sync**
-   - **No accounts, no GitHub login, no self-hosted server**: One member clicks **Create Family & Bind Code** to generate a `FGR1:...` code, then clicks **Copy AI Invite** to share a ready-to-send prompt containing both the repo URL and family bind code—friends just paste it into their Antigravity to install and join automatically.
-   - **Custom Active-Only Interval (Zero Idle Traffic)**: Configure any sync interval (1–1440 mins, default 15). Syncs **only when new local usage is detected**; sends **0 requests** when idle.
-   - **Local AES-256-GCM Encryption**: Payloads are encrypted locally before leaving your machine and contain only aggregated numbers—**never emails, file paths, or chats**.
-2. **Exact % Share of the 100% Weekly Quota**
-   - Given the latest sampled (or manually entered) remaining weekly quota fraction $r$, total group usage is $(1 - r) \times 100\%$.
-   - Each member's percentage of the total weekly quota:
+1. **Dual 7d Weekly + 5h Window Visibility**
+   - Each model pool (`Claude / GPT`, `Gemini`) card displays both **7d weekly** and **5h short-window** used/remaining percentages, reset countdowns, and local request counts.
+   - Using the latest sampled (or manually calibrated) remaining weekly quota fraction $r$, each member's share of the **100% shared weekly quota** is computed as:
      $$\text{Weekly Quota Share}_i = \frac{\text{Member Usage}_i}{\sum \text{Group Usage}} \times (1 - r) \times 100\%$$
-3. **One-Click EN/ZH Switch & 3 Metrics**
-   - Switch between **简体中文** and **English** across UI, chat summaries, and CLI.
-   - Supports **Effective Tokens (Recommended)** (`Input + Output + 10% × CacheRead`), **Total Tokens**, and **Non-Cache Tokens**.
-4. **Weekly Archives & Monthly Rollup**
-   - Archive any week with one click and view cumulative monthly shares.
+     All member shares + remaining weekly quota always sum to `100%`.
+2. **Account-Free E2E Encrypted Family Sync & One-Click AI Invite**
+   - **No sign-ups, no GitHub tokens, no self-hosted server required**: one member clicks **Create Family** to generate a `FGR1:...` code.
+   - **Copy AI Invite**: generates a self-contained prompt embedding both this repository URL and your `FGR1:...` bind code—friends just paste it into their Antigravity to install and join automatically.
+3. **Custom Active-Only Sync Interval (Zero Idle Traffic)**
+   - Configure any sync interval from `1` to `1440` minutes (default `15`).
+   - Checks a local usage fingerprint before every sync tick: **uploads only when new local usage is detected; sends `0` requests while idle**.
+4. **3 Token Metrics · EN/ZH Toggle · Weekly Archives & Monthly Rollup**
+   - Switch between **Effective Tokens (Recommended)** (`Input + Output + 10% × CacheRead`), **Total Tokens**, and **Non-Cache Tokens**.
+   - One-click **EN / 中文** toggle across the topbar popover, sidebar UI, group summaries, and CLI.
+   - Archive weekly snapshots locally and aggregate cumulative monthly shares.
+
+---
+
+## Standalone vs. with `agy-powertools`
+
+| Capability | Standalone `agy-family-quota` | With `agy-powertools` |
+| :--- | :---: | :---: |
+| Local token aggregation across 7d & 5h windows | Yes | Yes |
+| Account-free `AES-256-GCM` E2E encrypted family sync | Yes | Yes |
+| Manual remaining % calibration for group share math | Yes | Automatic live sampling |
+| Live 7d & 5h remaining % + exact reset countdowns | — | Automatically reused |
+| Topbar progress ring & compact popover UI | Yes | Yes (docked left of `5h` badge) |
+| Weekly archives, monthly rollup & chat summaries | Yes | Yes |
 
 ---
 
 ## Quick Install
 
-Requires **Node.js >= 22.5** (built-in `node:sqlite`, no `npm install` needed).
+Requires **Node.js >= 22.5** (uses built-in `node:sqlite` and `node:crypto` with zero external `npm` dependencies).
 
-### Windows (PowerShell)
+### Option 1: Ask Your Antigravity to Install (Recommended)
+
+Copy and paste this prompt into your Antigravity chat:
+
+```text
+Please clone and install https://github.com/p1218860560-png/agy-family-quota (run install.ps1 on Windows or install.sh on macOS/Linux), then let me know when to restart or enable the plugin.
+```
+
+### Option 2: Manual CLI Install
+
+**Windows (PowerShell)**
 ```powershell
 git clone https://github.com/p1218860560-png/agy-family-quota.git
 cd agy-family-quota
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-### macOS / Linux
+**macOS / Linux**
 ```bash
 git clone https://github.com/p1218860560-png/agy-family-quota.git
 cd agy-family-quota
@@ -45,10 +95,50 @@ chmod +x ./install.sh ./uninstall.sh
 ./install.sh
 ```
 
+Restart Antigravity (or enable **Family Quota** in Plugin Manager), then open the panel from the leftmost toolbar ring or the sidebar panel.
+
+---
+
+## Architecture, Security & Privacy
+
+Designed as a small, auditable, zero-dependency ESM codebase:
+
+1. **Read-Only Local SQLite Aggregation**
+   - Opens `~/.gemini/antigravity/conversations/*.db` in `readOnly: true` mode and deduplicates requests by `request_id` to aggregate per-pool token counts.
+   - **Never reads or transmits** prompt text, chat histories, local file paths, or account email addresses.
+2. **Local Compression & `AES-256-GCM` Encryption**
+   - Serializes weekly totals into a compact binary `FQ2:` payload, then encrypts locally with `AES-256-GCM` (`E1:`) using a key derived from the 128-bit secret inside `FGR1:...`.
+   - Only members holding the exact `FGR1:...` bind code can decrypt shared reports.
+3. **Ephemeral Blind Relay & Custom Self-Hosting**
+   - Uses an ephemeral derived topic on `https://ntfy.sh` (~12h server retention, zero server-side decryption capability), backed by a local 14-day `sync-cache.json`.
+   - Set `sync.relayUrl` in your plugin `config.json` to point to any self-hosted `ntfy` server.
+4. **Zero-Idle-Traffic Scheduler**
+   - `createSyncScheduler` skips network calls unless local usage deltas exist and the configured active interval has elapsed.
+
+---
+
+## Workflow & CLI Quick Reference
+
+```bash
+node scripts/cli.mjs status               # Inspect local 7d & 5h stats
+node scripts/cli.mjs set-name "Alice"     # Set display nickname
+node scripts/cli.mjs sync-create 15       # Create family with 15m active interval
+node scripts/cli.mjs sync-join "FGR1:..." # Join an existing family & sync
+node scripts/cli.mjs sync-invite          # Print ready-to-send AI invite prompt
+node scripts/cli.mjs sync-now             # Trigger immediate sync
+```
+
 ---
 
 ## Uninstall
 
-- Windows: `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1`
-- macOS / Linux: `./uninstall.sh`
-(Pass `--purge-data` to also remove archived weekly data.)
+- **Windows**: `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1`
+- **macOS / Linux**: `./uninstall.sh`
+
+(Weekly archives and config are preserved by default; pass `--purge-data` to wipe all plugin data.)
+
+---
+
+## License
+
+Released under the [MIT License](./LICENSE).
