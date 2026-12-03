@@ -347,7 +347,7 @@ test('DevToolsActivePort 路径解析与宿主动作全链路处理', async () =
     assert.match(formatGroupSummaryText(created.merged, 'zh-CN'), /家庭周额度统计/);
 
     const inviteZh = await handle('sync.getInvitePrompt', { language: 'zh-CN' });
-    assert.match(inviteZh.invitePrompt, /github\.com\/p1218860560-png\/agy-family-quota/);
+    assert.match(inviteZh.invitePrompt, /github\.com\/MuChunVFX121\/agy-family-quota/);
     assert.ok(inviteZh.invitePrompt.includes(created.bindCode));
     assert.ok(inviteZh.invitePrompt.includes('--interval 10'));
 

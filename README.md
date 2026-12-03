@@ -2,7 +2,7 @@
 
 # agy-family-quota（Antigravity 家庭周额度统计插件）
 
-[![Version](https://img.shields.io/badge/version-v0.5.0-38bdf8.svg)](https://github.com/p1218860560-png/agy-family-quota)
+[![Version](https://img.shields.io/badge/version-v0.5.0-38bdf8.svg)](https://github.com/MuChunVFX121/agy-family-quota)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.5-339933.svg)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-zero-a78bfa.svg)](#架构与隐私安全说明)
@@ -75,21 +75,21 @@
 复制下面这段话发给你的 Antigravity 对话框即可全自动安装：
 
 ```text
-请帮我从 https://github.com/p1218860560-png/agy-family-quota 克隆并安装 agy-family-quota 插件（Windows 运行 install.ps1，macOS/Linux 运行 install.sh），完成后提醒我重启或启用插件。
+请帮我从 https://github.com/MuChunVFX121/agy-family-quota 克隆并安装 agy-family-quota 插件（Windows 运行 install.ps1，macOS/Linux 运行 install.sh），完成后提醒我重启或启用插件。
 ```
 
 ### 方式二：命令行手动安装
 
 **Windows (PowerShell)**
 ```powershell
-git clone https://github.com/p1218860560-png/agy-family-quota.git
+git clone https://github.com/MuChunVFX121/agy-family-quota.git
 cd agy-family-quota
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 **macOS / Linux**
 ```bash
-git clone https://github.com/p1218860560-png/agy-family-quota.git
+git clone https://github.com/MuChunVFX121/agy-family-quota.git
 cd agy-family-quota
 chmod +x ./install.sh ./uninstall.sh
 ./install.sh

@@ -2,7 +2,7 @@
 
 # agy-family-quota (Antigravity Family Weekly Quota Tracker)
 
-[![Version](https://img.shields.io/badge/version-v0.5.0-38bdf8.svg)](https://github.com/p1218860560-png/agy-family-quota)
+[![Version](https://img.shields.io/badge/version-v0.5.0-38bdf8.svg)](https://github.com/MuChunVFX121/agy-family-quota)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.5-339933.svg)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-zero-a78bfa.svg)](#architecture-security--privacy)
@@ -75,21 +75,21 @@ Requires **Node.js >= 22.5** (uses built-in `node:sqlite` and `node:crypto` with
 Copy and paste this prompt into your Antigravity chat:
 
 ```text
-Please clone and install https://github.com/p1218860560-png/agy-family-quota (run install.ps1 on Windows or install.sh on macOS/Linux), then let me know when to restart or enable the plugin.
+Please clone and install https://github.com/MuChunVFX121/agy-family-quota (run install.ps1 on Windows or install.sh on macOS/Linux), then let me know when to restart or enable the plugin.
 ```
 
 ### Option 2: Manual CLI Install
 
 **Windows (PowerShell)**
 ```powershell
-git clone https://github.com/p1218860560-png/agy-family-quota.git
+git clone https://github.com/MuChunVFX121/agy-family-quota.git
 cd agy-family-quota
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 **macOS / Linux**
 ```bash
-git clone https://github.com/p1218860560-png/agy-family-quota.git
+git clone https://github.com/MuChunVFX121/agy-family-quota.git
 cd agy-family-quota
 chmod +x ./install.sh ./uninstall.sh
 ./install.sh
