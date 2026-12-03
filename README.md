@@ -34,11 +34,15 @@
 
 ### Windows (PowerShell)
 ```powershell
+git clone https://github.com/p1218860560-png/agy-family-quota.git
+cd agy-family-quota
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 ### macOS / Linux
 ```bash
+git clone https://github.com/p1218860560-png/agy-family-quota.git
+cd agy-family-quota
 chmod +x ./install.sh ./uninstall.sh
 ./install.sh
 ```
