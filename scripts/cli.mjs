@@ -138,6 +138,12 @@ if (cmd === 'sync-leave') {
   process.exit(0);
 }
 
+if (cmd === 'sync-invite') {
+  const res = await handleAction('sync.getInvitePrompt', { language: lang });
+  console.log(res.invitePrompt);
+  process.exit(0);
+}
+
 if (cmd === 'status') {
   if (typeof flags.name === 'string' && flags.name.trim()) {
     store.updateConfig({ memberName: flags.name.trim() });
@@ -155,25 +161,32 @@ if (cmd === 'status') {
   console.log('---');
   for (const p of ov.report.detailedPools) {
     const label = getPoolLabel(p.key, lang);
+    const fh = p.fiveHour;
     if (lang === 'en') {
       const remInfo = p.groupUsedPct != null
-        ? `Group used ${formatPct(p.groupUsedPct)} (Left ${formatPct(p.remainingPct)})`
-        : 'Remaining unsampled';
+        ? `7d used ${formatPct(p.groupUsedPct)} (Left ${formatPct(p.remainingPct)})`
+        : '7d unsampled';
+      const fhInfo = fh?.groupUsedPct != null
+        ? ` | 5h used ${formatPct(fh.groupUsedPct)} (Left ${formatPct(fh.remainingPct)}, local ${formatTokens(fh.usage.selectedTokens)})`
+        : '';
       const estInfo = p.selfEstimate?.estimatedSelfWeeklyPct != null
         ? ` | Est. self ${formatPct(p.selfEstimate.estimatedSelfWeeklyPct)}`
         : '';
       console.log(
-        `[${label}] ${remInfo} | Local: Eff ${formatTokens(p.usage.effectiveTokens)} / Total ${formatTokens(p.usage.totalTokens)} (${p.usage.req} reqs)${estInfo}`
+        `[${label}] ${remInfo} | Local: Eff ${formatTokens(p.usage.effectiveTokens)} / Total ${formatTokens(p.usage.totalTokens)} (${p.usage.req} reqs)${estInfo}${fhInfo}`
       );
     } else {
       const remInfo = p.groupUsedPct != null
-        ? `全组已用 ${formatPct(p.groupUsedPct)}（剩余 ${formatPct(p.remainingPct)}）`
-        : '剩余比例未采样';
+        ? `周已用 ${formatPct(p.groupUsedPct)}（剩 ${formatPct(p.remainingPct)}）`
+        : '周剩余未采样';
+      const fhInfo = fh?.groupUsedPct != null
+        ? ` | 5h已用 ${formatPct(fh.groupUsedPct)}（剩 ${formatPct(fh.remainingPct)}，本机 ${formatTokens(fh.usage.selectedTokens)}）`
+        : '';
       const estInfo = p.selfEstimate?.estimatedSelfWeeklyPct != null
-        ? ` | 单机估算本机占周总额度 ${formatPct(p.selfEstimate.estimatedSelfWeeklyPct)}`
+        ? ` | 单机估算本机占比 ${formatPct(p.selfEstimate.estimatedSelfWeeklyPct)}`
         : '';
       console.log(
-        `[${label}] ${remInfo} | 本机消耗：有效 ${formatTokens(p.usage.effectiveTokens)} / 总计 ${formatTokens(p.usage.totalTokens)}（${p.usage.req} 次请求）${estInfo}`
+        `[${label}] ${remInfo} | 本机：有效 ${formatTokens(p.usage.effectiveTokens)} / 总计 ${formatTokens(p.usage.totalTokens)}（${p.usage.req} 次）${estInfo}${fhInfo}`
       );
     }
   }
@@ -190,4 +203,5 @@ Usage / 用法：
   node scripts/cli.mjs sync-interval <minutes>
   node scripts/cli.mjs sync-now
   node scripts/cli.mjs sync-status
+  node scripts/cli.mjs sync-invite [--lang zh-CN|en]
   node scripts/cli.mjs sync-leave`);

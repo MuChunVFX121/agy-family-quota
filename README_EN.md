@@ -11,7 +11,7 @@ A zero-account, zero-backend, zero-dependency companion plugin for **Antigravity
 ## Key Features
 
 1. **Account-Free End-to-End Encrypted Family Sync**
-   - **No accounts, no GitHub login, no self-hosted server**: One member clicks **Create Family & Bind Code** to generate a `FGR1:...` code; family members paste it and click **Join Family** to view live weekly shares.
+   - **No accounts, no GitHub login, no self-hosted server**: One member clicks **Create Family & Bind Code** to generate a `FGR1:...` code, then clicks **Copy AI Invite** to share a ready-to-send prompt containing both the repo URL and family bind code—friends just paste it into their Antigravity to install and join automatically.
    - **Custom Active-Only Interval (Zero Idle Traffic)**: Configure any sync interval (1–1440 mins, default 15). Syncs **only when new local usage is detected**; sends **0 requests** when idle.
    - **Local AES-256-GCM Encryption**: Payloads are encrypted locally before leaving your machine and contain only aggregated numbers—**never emails, file paths, or chats**.
 2. **Exact % Share of the 100% Weekly Quota**

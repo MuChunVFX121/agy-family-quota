@@ -20,6 +20,7 @@ import { encodeWeeklyToken, decodeWeeklyToken } from '../lib/token-codec.mjs';
 import { getDevToolsPortFile } from '../lib/paths.mjs';
 import { createHostActionHandler } from '../lib/titlebar-host.mjs';
 import {
+  buildInvitePrompt,
   createFamilyRoom,
   decodeBindCode,
   encryptTokenPayload,
@@ -172,10 +173,33 @@ test('powertools-reader 正确解析周池、按活跃账号去重并处理缺�
     const res = readPowertoolsWeeklyPools(ptDir, now);
     assert.equal(res.available, true);
     assert.equal(res.pools.length, 2);
+    assert.equal(res.fiveHourPools.length, 1);
     const gemini = res.pools.find(p => p.key === 'gemini');
     assert.ok(gemini);
     assert.equal(gemini.remainingFraction, 0.72);
     assert.equal(gemini.cycleStartMs, resetTime - WEEKLY_MS);
+
+    const g5h = res.fiveHourPools.find(p => p.key === 'gemini');
+    assert.ok(g5h);
+    assert.equal(g5h.remainingFraction, 0.5);
+    assert.equal(g5h.state, 'active');
+
+    const reportWith5h = buildPersonalWeeklyReport({
+      memberId: 'mem-5h',
+      memberName: 'Tester',
+      now,
+      powertools: res,
+      requests: [
+        { id: 'r1', billedAtMs: now - 1000, model: 'Gemini 4 Neon', inputTokens: 1200, cacheReadTokens: 0, outputTokens: 300 },
+        { id: 'r2', billedAtMs: now - 10 * 3600_000, model: 'Gemini 4 Neon', inputTokens: 5000, cacheReadTokens: 0, outputTokens: 1000 }
+      ]
+    });
+    const gDetailed = reportWith5h.detailedPools.find(p => p.key === 'gemini');
+    assert.ok(Math.abs(gDetailed.fiveHour.remainingPct - 50) < 1e-9);
+    assert.ok(Math.abs(gDetailed.fiveHour.groupUsedPct - 50) < 1e-9);
+    assert.equal(gDetailed.fiveHour.usage.req, 1);
+    assert.equal(gDetailed.fiveHour.usage.totalTokens, 1500);
+    assert.equal(gDetailed.usage.req, 2);
   } finally {
     rmSync(ptDir, { recursive: true, force: true });
   }
@@ -321,6 +345,16 @@ test('DevToolsActivePort 路径解析与宿主动作全链路处理', async () =
     assert.ok(Math.abs(created.merged.groupUsedPct - 30) < 1e-9);
     assert.match(created.summaryText, /Family Weekly Quota/);
     assert.match(formatGroupSummaryText(created.merged, 'zh-CN'), /家庭周额度统计/);
+
+    const inviteZh = await handle('sync.getInvitePrompt', { language: 'zh-CN' });
+    assert.match(inviteZh.invitePrompt, /github\.com\/p1218860560-png\/agy-family-quota/);
+    assert.ok(inviteZh.invitePrompt.includes(created.bindCode));
+    assert.ok(inviteZh.invitePrompt.includes('--interval 10'));
+
+    const inviteEn = buildInvitePrompt({ bindCode: created.bindCode, intervalMin: 10, language: 'en' });
+    assert.match(inviteEn, /Please install and set up/);
+    assert.ok(inviteEn.includes(created.bindCode));
+    assert.throws(() => buildInvitePrompt({ bindCode: 'BAD' }), /绑定码/);
 
     const saved = await handle('archives.save', {
       weekKey: created.merged.weekKey,
