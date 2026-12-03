@@ -16,7 +16,7 @@ import {
   formatGroupSummaryText,
   formatMonthlySummaryText
 } from '../lib/calculator.mjs';
-import { encodeWeeklyToken, decodeWeeklyToken, extractTokensFromText } from '../lib/token-codec.mjs';
+import { encodeWeeklyToken, decodeWeeklyToken } from '../lib/token-codec.mjs';
 import { getDevToolsPortFile } from '../lib/paths.mjs';
 import { createHostActionHandler } from '../lib/titlebar-host.mjs';
 import {
@@ -181,7 +181,7 @@ test('powertools-reader 正确解析周池、按活跃账号去重并处理缺�
   }
 });
 
-test('超短 FQ2 口令编解码、防篡改、兼容旧版 AGYFQ1 混排提取与隐私隔离', () => {
+test('内部紧凑载荷 FQ2 编解码、大数无溢出、防篡改与隐私隔离', () => {
   const now = 1796290000000;
   const reset = now + 2 * 86400_000;
   const report = buildPersonalWeeklyReport({
@@ -201,7 +201,7 @@ test('超短 FQ2 口令编解码、防篡改、兼容旧版 AGYFQ1 混排提取�
 
   const token = encodeWeeklyToken(report);
   assert.ok(token.startsWith('FQ2:'));
-  assert.ok(token.length < 90, `期望超短口令 < 90 字符，实际 ${token.length}`);
+  assert.ok(token.length < 90, `期望紧凑载荷 < 90 字符，实际 ${token.length}`);
   assert.equal(token.includes('@'), false);
 
   const decoded = decodeWeeklyToken(token);
@@ -215,35 +215,6 @@ test('超短 FQ2 口令编解码、防篡改、兼容旧版 AGYFQ1 混排提取�
   // 篡改内容必须报错
   const tampered = token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A');
   assert.throws(() => decodeWeeklyToken(tampered), /校验码/);
-
-  // 群聊混排粘贴：同时混排旧版 AGYFQ1 与新版 FQ2（同成员取最新）
-  const legacyOld = encodeWeeklyToken({ ...report, generatedAtMs: now - 5000 }, { legacyV1: true });
-  assert.ok(legacyOld.startsWith('AGYFQ1:'));
-  const newerV2 = encodeWeeklyToken({ ...report, generatedAtMs: now });
-  const momRep = buildPersonalWeeklyReport({
-    memberId: 'mem-b',
-    memberName: '妈妈',
-    now,
-    powertools: {
-      available: true,
-      pools: [{ key: 'gemini', resetTimeMs: reset, cycleStartMs: reset - WEEKLY_MS, remainingFraction: 0.55, lastAt: now, checkpoints: [] }]
-    },
-    requests: [
-      { id: '2', billedAtMs: now - 3000, model: 'Gemini 4 Carbon', inputTokens: 2000, cacheReadTokens: 0, outputTokens: 1000, thinkingTokens: 0 }
-    ]
-  });
-
-  const chatLog = `
-    爸爸 20:01: 这是我之前的 ${legacyOld}
-    妈妈 20:05: ${encodeWeeklyToken(momRep)} 算我一份
-    爸爸 20:10: 发个最新的 ${newerV2}
-  `;
-  const extracted = extractTokensFromText(chatLog);
-  assert.equal(extracted.totalFound, 3);
-  assert.equal(extracted.reports.length, 2);
-  const dadExtracted = extracted.reports.find(r => r.memberId === 'ffb48d3a');
-  assert.equal(dadExtracted.v, 2);
-  assert.equal(dadExtracted.generatedAtMs, now);
 });
 
 test('周总额度占比闭环、3种计量口径、手动校准与月度聚合', () => {
@@ -327,7 +298,11 @@ test('DevToolsActivePort 路径解析与宿主动作全链路处理', async () =
     const pluginDataDir = join(appDataDir, 'plugin_data', 'agy-family-quota');
     mkdirSync(join(appDataDir, 'conversations'), { recursive: true });
     const env = { ANTIGRAVITY_APP_DATA_DIR: appDataDir, AGY_FAMILY_QUOTA_DATA_DIR: pluginDataDir };
-    const handle = createHostActionHandler({ env, home: tempHome, pluginDataDir });
+    const mockFetch = async (_url, init = {}) => {
+      if (init.method === 'POST') return new Response('{}', { status: 200 });
+      return new Response('', { status: 200 });
+    };
+    const handle = createHostActionHandler({ env, home: tempHome, pluginDataDir, fetchImpl: mockFetch });
 
     const updated = await handle('settings.update', { memberName: '姐姐', defaultMetric: 'total', language: 'en' });
     assert.equal(updated.config.memberName, '姐姐');
@@ -336,19 +311,22 @@ test('DevToolsActivePort 路径解析与宿主动作全链路处理', async () =
 
     const ov = await handle('overview', {});
     assert.equal(ov.config.memberName, '姐姐');
-    assert.ok(ov.token.startsWith('FQ2:'));
+    assert.equal(ov.token, undefined);
 
-    const merged = await handle('merge', { text: ov.token, includeSelf: true, poolKey: 'gemini', metric: 'total', overrideRemainingFraction: 0.7, language: 'en' });
-    assert.equal(merged.merged.memberCount, 1);
-    assert.ok(Math.abs(merged.merged.groupUsedPct - 30) < 1e-9);
-    assert.match(merged.summaryText, /Family Weekly Quota/);
-    assert.match(formatGroupSummaryText(merged.merged, 'zh-CN'), /家庭周额度统计/);
+    const tStart = Date.now();
+    const created = await handle('sync.create', { intervalMin: 10, poolKey: 'gemini', overrideRemainingFraction: 0.7, language: 'en' });
+    assert.ok(Date.now() - tStart < 500, '创建家庭应秒级返回');
+    assert.ok(created.bindCode.startsWith('FGR1:'));
+    assert.equal(created.merged.memberCount, 1);
+    assert.ok(Math.abs(created.merged.groupUsedPct - 30) < 1e-9);
+    assert.match(created.summaryText, /Family Weekly Quota/);
+    assert.match(formatGroupSummaryText(created.merged, 'zh-CN'), /家庭周额度统计/);
 
     const saved = await handle('archives.save', {
-      weekKey: merged.merged.weekKey,
+      weekKey: created.merged.weekKey,
       poolKey: 'gemini',
       overrideRemainingFraction: 0.7,
-      reports: merged.reports
+      reports: created.reports
     });
     assert.equal(saved.ok, true);
 

@@ -1,15 +1,8 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync } from 'node:fs';
 import { createFamilyStore } from '../lib/store.mjs';
 import { getPluginDataDir } from '../lib/paths.mjs';
 import { collectLocalOverview } from '../lib/web-ui.mjs';
-import { extractTokensFromText } from '../lib/token-codec.mjs';
-import {
-  formatGroupSummaryText,
-  formatPct,
-  formatTokens,
-  mergeFamilyReports
-} from '../lib/calculator.mjs';
+import { formatPct, formatTokens } from '../lib/calculator.mjs';
 import { getPoolLabel, normalizeLanguage } from '../lib/i18n.mjs';
 import { createHostActionHandler } from '../lib/titlebar-host.mjs';
 
@@ -187,68 +180,9 @@ if (cmd === 'status') {
   process.exit(0);
 }
 
-if (cmd === 'export') {
-  if (typeof flags.name === 'string' && flags.name.trim()) {
-    store.updateConfig({ memberName: flags.name.trim() });
-  }
-  const ov = collectLocalOverview();
-  if (lang === 'en') {
-    console.log(`Member: ${ov.config.memberName} | Cycle: ${ov.report.weekKey}`);
-    console.log('Copy the token below and share it in your family chat:');
-  } else {
-    console.log(`成员：${ov.config.memberName} | 周期：${ov.report.weekKey}`);
-    console.log('请复制下方口令发到家庭群：');
-  }
-  console.log(ov.token);
-  process.exit(0);
-}
-
-if (cmd === 'merge') {
-  const inputArg = rest.join(' ');
-  const rawText = inputArg && existsSync(inputArg) ? readFileSync(inputArg, 'utf8') : inputArg;
-  const extracted = extractTokensFromText(rawText || '');
-  const reports = [...extracted.reports];
-
-  if (flags['include-self']) {
-    const self = collectLocalOverview();
-    const idx = reports.findIndex(r => r.memberId === self.report.memberId);
-    if (idx >= 0) reports[idx] = self.report;
-    else reports.push(self.report);
-  }
-
-  if (reports.length === 0) {
-    console.error(
-      lang === 'en'
-        ? 'No valid tokens (FQ2:... / AGYFQ1:...) found. Pass chat text, file path, or --include-self.'
-        : '未发现有效口令（FQ2:... / AGYFQ1:...）。请传入群聊粘贴文本、文件路径或加上 --include-self。'
-    );
-    process.exit(1);
-  }
-
-  const overrideRemainingFraction = flags.remaining != null ? Number(flags.remaining) : null;
-  const merged = mergeFamilyReports({
-    reports,
-    poolKey: typeof flags.pool === 'string' ? flags.pool : 'gemini',
-    metric: typeof flags.metric === 'string' ? flags.metric : 'effective',
-    overrideRemainingFraction,
-    language: lang
-  });
-
-  console.log(formatGroupSummaryText(merged, lang));
-  if (extracted.errors.length > 0) {
-    console.error(
-      lang === 'en'
-        ? `\nNote: ${extracted.errors.length} invalid token(s) skipped.`
-        : `\n注意：有 ${extracted.errors.length} 条损坏口令已自动跳过。`
-    );
-  }
-  process.exit(0);
-}
-
 console.log(`agy-family-quota CLI
 Usage / 用法：
   node scripts/cli.mjs status [--name <nickname>] [--lang zh-CN|en]
-  node scripts/cli.mjs export [--name <nickname>] [--lang zh-CN|en]
   node scripts/cli.mjs set-name <nickname>
   node scripts/cli.mjs set-lang <zh-CN|en>
   node scripts/cli.mjs sync-create [--interval 15]
@@ -256,5 +190,4 @@ Usage / 用法：
   node scripts/cli.mjs sync-interval <minutes>
   node scripts/cli.mjs sync-now
   node scripts/cli.mjs sync-status
-  node scripts/cli.mjs sync-leave
-  node scripts/cli.mjs merge "<chat text or file>" [--include-self] [--pool gemini|3p|argon|all] [--metric effective|total|nonCache] [--remaining 0.4] [--lang zh-CN|en]`);
+  node scripts/cli.mjs sync-leave`);

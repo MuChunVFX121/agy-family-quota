@@ -1,7 +1,7 @@
 {
   "name": "agy-family-quota",
-  "version": "0.3.0",
-  "description": "Antigravity 家庭组周额度统计补充插件：纯本地解析会话 Token 与周额度池占比，支持超短 FQ2 口令零后端合并与中英文切换。/ Antigravity family weekly quota tracker plugin.",
+  "version": "0.4.0",
+  "description": "Antigravity 家庭组周额度统计补充插件：纯本地解析会话 Token，支持零账号端到端加密家庭同步与中英文切换。/ Antigravity family weekly quota tracker plugin.",
   "type": "module",
   "private": false,
   "scripts": {
