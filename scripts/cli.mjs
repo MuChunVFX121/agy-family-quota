@@ -11,6 +11,7 @@ import {
   mergeFamilyReports
 } from '../lib/calculator.mjs';
 import { getPoolLabel, normalizeLanguage } from '../lib/i18n.mjs';
+import { createHostActionHandler } from '../lib/titlebar-host.mjs';
 
 function parseArgs(argv) {
   const args = [];
@@ -36,6 +37,7 @@ function parseArgs(argv) {
 const { cmd, rest, flags } = parseArgs(process.argv.slice(2));
 const store = createFamilyStore(getPluginDataDir());
 const lang = normalizeLanguage(typeof flags.lang === 'string' ? flags.lang : store.getConfig().language);
+const handleAction = createHostActionHandler();
 
 if (cmd === 'set-lang') {
   const target = rest[0] || flags.lang;
@@ -60,6 +62,86 @@ if (cmd === 'set-name') {
       ? `Updated nickname: ${cfg.memberName} (ID: ${cfg.memberId})`
       : `已更新本机昵称为：${cfg.memberName}（成员ID: ${cfg.memberId}）`
   );
+  process.exit(0);
+}
+
+if (cmd === 'sync-create') {
+  const intervalMin = flags.interval != null ? Number(flags.interval) : undefined;
+  const res = await handleAction('sync.create', {
+    intervalMin,
+    poolKey: typeof flags.pool === 'string' ? flags.pool : undefined,
+    language: lang
+  });
+  if (lang === 'en') {
+    console.log(`Family room created (Interval: ${res.intervalMin}m). Share this bind code with trusted family:`);
+  } else {
+    console.log(`已创建零账号加密家庭组（活跃同步间隔 ${res.intervalMin} 分钟），请复制下方绑定码发给信任家人：`);
+  }
+  console.log(res.bindCode);
+  process.exit(0);
+}
+
+if (cmd === 'sync-join') {
+  const bindCode = rest[0] || flags.code;
+  if (!bindCode) {
+    console.error(lang === 'en' ? 'Usage: cli.mjs sync-join <FGR1:...>' : '用法: cli.mjs sync-join <FGR1:...>');
+    process.exit(1);
+  }
+  const intervalMin = flags.interval != null ? Number(flags.interval) : undefined;
+  const res = await handleAction('sync.join', {
+    bindCode,
+    intervalMin,
+    poolKey: typeof flags.pool === 'string' ? flags.pool : undefined,
+    language: lang
+  });
+  console.log(res.summaryText || (lang === 'en' ? 'Joined family!' : '已加入家庭并完成首次同步'));
+  process.exit(0);
+}
+
+if (cmd === 'sync-interval') {
+  const min = Number(rest[0] || flags.interval);
+  const res = await handleAction('sync.update', { intervalMin: min, language: lang });
+  console.log(
+    lang === 'en'
+      ? `Active sync interval updated to ${res.intervalMin} minute(s) (zero traffic when idle).`
+      : `已将活跃同步间隔设为 ${res.intervalMin} 分钟（闲置无新消耗时零请求）。`
+  );
+  process.exit(0);
+}
+
+if (cmd === 'sync-now') {
+  const res = await handleAction('sync.now', {
+    forcePush: true,
+    poolKey: typeof flags.pool === 'string' ? flags.pool : undefined,
+    metric: typeof flags.metric === 'string' ? flags.metric : undefined,
+    language: lang
+  });
+  console.log(res.summaryText);
+  process.exit(0);
+}
+
+if (cmd === 'sync-status') {
+  const res = await handleAction('sync.status', {
+    poolKey: typeof flags.pool === 'string' ? flags.pool : undefined,
+    metric: typeof flags.metric === 'string' ? flags.metric : undefined,
+    language: lang
+  });
+  if (!res.enabled) {
+    console.log(lang === 'en' ? 'Family sync is not bound.' : '当前未绑定家庭共享组。');
+    process.exit(0);
+  }
+  console.log(
+    lang === 'en'
+      ? `Family sync: ${res.bindCodeMasked} | Interval: ${res.intervalMin}m | Members: ${res.reports.length}`
+      : `家庭同步：${res.bindCodeMasked} | 活跃间隔：${res.intervalMin} 分钟 | 成员数：${res.reports.length}`
+  );
+  if (res.summaryText) console.log(res.summaryText);
+  process.exit(0);
+}
+
+if (cmd === 'sync-leave') {
+  await handleAction('sync.leave', { language: lang });
+  console.log(lang === 'en' ? 'Left family sync group.' : '已退出家庭共享组并清理缓存。');
   process.exit(0);
 }
 
@@ -169,4 +251,10 @@ Usage / 用法：
   node scripts/cli.mjs export [--name <nickname>] [--lang zh-CN|en]
   node scripts/cli.mjs set-name <nickname>
   node scripts/cli.mjs set-lang <zh-CN|en>
+  node scripts/cli.mjs sync-create [--interval 15]
+  node scripts/cli.mjs sync-join <FGR1:...> [--interval 15]
+  node scripts/cli.mjs sync-interval <minutes>
+  node scripts/cli.mjs sync-now
+  node scripts/cli.mjs sync-status
+  node scripts/cli.mjs sync-leave
   node scripts/cli.mjs merge "<chat text or file>" [--include-self] [--pool gemini|3p|argon|all] [--metric effective|total|nonCache] [--remaining 0.4] [--lang zh-CN|en]`);

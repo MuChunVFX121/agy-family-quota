@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startFamilyQuotaWebUi } from '../../lib/web-ui.mjs';
 import { startTitlebarIntegration } from '../../lib/titlebar-host.mjs';
+import { createSyncScheduler } from '../../lib/family-sync.mjs';
 
 function parseCliPort(argv) {
   const idx = argv.indexOf('--port');
@@ -25,9 +26,12 @@ if (isMain) {
   const stopTitlebar = noTitlebar
     ? async () => {}
     : startTitlebarIntegration({ version: pkg.version });
+  const syncScheduler = noTitlebar ? null : createSyncScheduler();
+  syncScheduler?.start();
 
   for (const sig of ['SIGINT', 'SIGTERM']) {
     process.on(sig, async () => {
+      syncScheduler?.stop();
       await stopTitlebar();
       await closeWebUi();
       process.exit(0);

@@ -1,12 +1,12 @@
 {
   "name": "agy-family-quota",
   "displayName": "家庭周额度 / Family Quota",
-  "version": "0.2.0",
-  "description": "统计 Antigravity 家庭组成员个人消耗占本周总额度的百分比，支持超短口令离线合并与中英文切换。/ Track each member's % share of Antigravity weekly quota with compact offline tokens and EN/ZH switch.",
+  "version": "0.3.0",
+  "description": "统计 Antigravity 家庭组成员个人消耗占本周总额度的百分比，支持零账号端到端加密自动同步、超短口令离线合并与中英文切换。/ Track each member's % share of Antigravity weekly quota with account-free E2E encrypted sync, compact offline tokens, and EN/ZH switch.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "查看我本周各模型池的周额度消耗与占比",
-    "生成我的本周家庭额度统计口令用于发群",
-    "合并家庭群里的周额度统计口令并计算每人占比"
+    "创建或加入家庭加密共享同步并查看全家本周占比",
+    "生成我的本周家庭额度统计口令用于发群"
   ]
 }

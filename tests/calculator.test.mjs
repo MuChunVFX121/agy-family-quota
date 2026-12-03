@@ -19,6 +19,15 @@ import {
 import { encodeWeeklyToken, decodeWeeklyToken, extractTokensFromText } from '../lib/token-codec.mjs';
 import { getDevToolsPortFile } from '../lib/paths.mjs';
 import { createHostActionHandler } from '../lib/titlebar-host.mjs';
+import {
+  createFamilyRoom,
+  decodeBindCode,
+  encryptTokenPayload,
+  decryptTokenPayload,
+  syncFamilyRoom,
+  createSyncScheduler
+} from '../lib/family-sync.mjs';
+import { createFamilyStore } from '../lib/store.mjs';
 
 function encodeVarint(num) {
   let n = BigInt(num);
@@ -352,5 +361,143 @@ test('DevToolsActivePort 路径解析与宿主动作全链路处理', async () =
     assert.equal(deleted.ok, true);
   } finally {
     rmSync(tempHome, { recursive: true, force: true });
+  }
+});
+
+
+test('零账号 FGR1 绑定码、AES-256-GCM 端到端加密、多成员同步与闲置零请求调度', async () => {
+  const room = createFamilyRoom();
+  assert.ok(room.bindCode.startsWith('FGR1:'));
+  const decodedRoom = decodeBindCode(room.bindCode);
+  assert.equal(decodedRoom.roomId, room.roomId);
+  assert.equal(decodedRoom.keyHex, room.keyHex);
+
+  const customRoom = createFamilyRoom({ relayUrl: 'https://relay.example.com/' });
+  assert.equal(decodeBindCode(customRoom.bindCode).relayUrl, 'https://relay.example.com');
+
+  const tamperedCode = room.bindCode.slice(0, -1) + (room.bindCode.endsWith('A') ? 'B' : 'A');
+  assert.throws(() => decodeBindCode(tamperedCode), /校验失败/);
+
+  const now = 1796290000000;
+  const reset = now + 2 * 86400_000;
+  const repA = buildPersonalWeeklyReport({
+    memberId: 'aaaa1111',
+    memberName: '爸爸',
+    now,
+    powertools: {
+      available: true,
+      pools: [{ key: 'gemini', resetTimeMs: reset, cycleStartMs: reset - WEEKLY_MS, remainingFraction: 0.7, lastAt: now, checkpoints: [] }]
+    },
+    requests: [{ id: '1', billedAtMs: now - 1000, model: 'Gemini 4 Neon', inputTokens: 3000, cacheReadTokens: 0, outputTokens: 1000 }]
+  });
+  const tokenA = encodeWeeklyToken(repA);
+  const cipher = encryptTokenPayload(tokenA, room.keyHex);
+  assert.ok(cipher.startsWith('E1:'));
+  assert.equal(cipher.includes('FQ2:'), false);
+  assert.equal(cipher.includes('爸爸'), false);
+
+  const decryptedA = decryptTokenPayload(cipher, room.keyHex);
+  assert.equal(decryptedA.memberId, 'aaaa1111');
+  assert.equal(decryptedA.memberName, '爸爸');
+
+  const wrongRoom = createFamilyRoom();
+  assert.throws(() => decryptTokenPayload(cipher, wrongRoom.keyHex));
+
+  // Mock 中继验证双成员同步与闲置零请求
+  const mockMessages = [];
+  let networkCalls = 0;
+  const mockFetch = async (url, init = {}) => {
+    networkCalls++;
+    if (init.method === 'POST') {
+      mockMessages.push({ event: 'message', message: String(init.body || '') });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    const ndjson = mockMessages.map(m => JSON.stringify(m)).join('\n');
+    return new Response(ndjson, { status: 200 });
+  };
+
+  const tempDirA = mkdtempSync(join(tmpdir(), 'agy-fq-sync-a-'));
+  const tempDirB = mkdtempSync(join(tmpdir(), 'agy-fq-sync-b-'));
+  try {
+    const storeA = createFamilyStore(tempDirA);
+    const storeB = createFamilyStore(tempDirB);
+    storeA.updateConfig({ memberName: '爸爸', sync: { enabled: true, bindCode: room.bindCode, intervalMin: 10 } });
+    storeB.updateConfig({ memberName: '妈妈', sync: { enabled: true, bindCode: room.bindCode, intervalMin: 10 } });
+
+    const repB = buildPersonalWeeklyReport({
+      memberId: 'bbbb2222',
+      memberName: '妈妈',
+      now,
+      powertools: {
+        available: true,
+        pools: [{ key: 'gemini', resetTimeMs: reset, cycleStartMs: reset - WEEKLY_MS, remainingFraction: 0.6, lastAt: now + 500, checkpoints: [] }]
+      },
+      requests: [{ id: '2', billedAtMs: now - 500, model: 'Gemini 4 Carbon', inputTokens: 4000, cacheReadTokens: 0, outputTokens: 2000 }]
+    });
+
+    await syncFamilyRoom({
+      bindCode: room.bindCode,
+      overview: { report: repA, token: tokenA },
+      store: storeA,
+      fetchImpl: mockFetch,
+      forcePush: true,
+      now
+    });
+
+    const syncResB = await syncFamilyRoom({
+      bindCode: room.bindCode,
+      overview: { report: repB, token: encodeWeeklyToken(repB) },
+      store: storeB,
+      fetchImpl: mockFetch,
+      forcePush: true,
+      now: now + 1000
+    });
+
+    assert.equal(syncResB.reports.length, 2);
+    const merged = mergeFamilyReports({ reports: syncResB.reports, poolKey: 'gemini', metric: 'effective' });
+    assert.ok(Math.abs(merged.groupUsedPct - 40) < 1e-9);
+    const sumPct = merged.members.reduce((s, m) => s + m.shareOfWeeklyQuotaPct, 0) + merged.remainingPct;
+    assert.ok(Math.abs(sumPct - 100) < 1e-9);
+
+    // 验证调度器：未到间隔跳过 -> 到间隔但闲置无新消耗严格 0 次请求 -> 有新消耗才发请求
+    let dynamicReqCount = 4000;
+    const scheduler = createSyncScheduler({
+      pluginDataDir: tempDirB,
+      fetchImpl: mockFetch,
+      collectOverview: () => {
+        const rep = {
+          ...repB,
+          pools: {
+            ...repB.pools,
+            gemini: { ...repB.pools.gemini, in: dynamicReqCount }
+          }
+        };
+        return { report: rep, token: encodeWeeklyToken(rep) };
+      }
+    });
+
+    const callsBefore = networkCalls;
+    const rTooSoon = await scheduler.tick(now + 2 * 60_000);
+    assert.equal(rTooSoon.skipped, 'interval');
+    assert.equal(networkCalls, callsBefore);
+
+    const rIdle = await scheduler.tick(now + 12 * 60_000);
+    assert.equal(rIdle.skipped, 'idle');
+    assert.equal(networkCalls, callsBefore);
+
+    // 产生新消耗后，到间隔触发一次同步
+    dynamicReqCount = 9000;
+    const rActive = await scheduler.tick(now + 13 * 60_000);
+    assert.equal(rActive.synced, true);
+    assert.ok(networkCalls > callsBefore);
+
+    // 同步完再次闲置检查，保持 0 次新请求
+    const callsAfterActive = networkCalls;
+    const rIdleAgain = await scheduler.tick(now + 25 * 60_000);
+    assert.equal(rIdleAgain.skipped, 'idle');
+    assert.equal(networkCalls, callsAfterActive);
+  } finally {
+    rmSync(tempDirA, { recursive: true, force: true });
+    rmSync(tempDirB, { recursive: true, force: true });
   }
 });

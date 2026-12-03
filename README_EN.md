@@ -2,31 +2,25 @@
 
 # agy-family-quota (Antigravity Family Weekly Quota Tracker)
 
-A zero-backend, zero-dependency companion plugin for **Antigravity Family Groups**. Each family member installs it locally to measure how much of the **weekly quota pool (100%)** they personally consumed, then shares a **compact offline token (`FQ2:...`)** in group chat so anyone can merge and view everyone's exact percentage—without any backend server, email exposure, or chat history upload.
+A zero-account, zero-backend, zero-dependency companion plugin for **Antigravity Family Groups**. Each family member installs it locally to measure their **% share of the weekly quota pool (100%)**. Supports **one-paste E2E encrypted family sync (`FGR1:...`)** with a user-defined active interval (zero network traffic while idle), as well as compact offline tokens (`FQ2:...`).
 
-> Fully decoupled from `agy-powertools`: works standalone on a fresh Antigravity install, and automatically reuses `agy-powertools` weekly quota remaining % & cycle timestamps (plus mounts a live badge at the far left of the top toolbar) when `agy-powertools` is present.
+> Fully decoupled from `agy-powertools`: runs standalone on a fresh Antigravity install, and automatically reuses `agy-powertools` weekly quota remaining % & cycle timestamps (plus mounts a live badge at the far left of the top toolbar) when present.
 
 ---
 
 ## Key Features
 
-1. **Exact % Share of the 100% Weekly Quota**
+1. **Account-Free End-to-End Encrypted Family Sync (New in v0.3.0)**
+   - **No accounts, no GitHub login, no self-hosted server**: One member clicks **Create Family & Bind Code** to generate a `FGR1:...` code; family members paste it and click **Join Family** to view each other's live weekly shares.
+   - **Custom Active-Only Interval (Zero Idle Traffic)**: Configure any sync interval (1–1440 mins, default 15). Syncs **only when new local usage is detected**; sends **0 requests** when idle.
+   - **Local AES-256-GCM Encryption**: Payloads are encrypted locally with the key inside the bind code before leaving your machine.
+2. **Exact % Share of the 100% Weekly Quota**
    - Given the latest sampled (or manually entered) remaining weekly quota fraction $r$, total group usage is $(1 - r) \times 100\%$.
    - Each member's percentage of the total weekly quota:
      $$\text{Weekly Quota Share}_i = \frac{\text{Member Usage}_i}{\sum \text{Group Usage}} \times (1 - r) \times 100\%$$
-   - All member shares + remaining quota always sum cleanly to `100%`.
-2. **Compact Offline Token (`FQ2:...`) & Instant Chat Merge**
-   - Uses compact binary + varint encoding (~50–70 chars) while staying backward-compatible with legacy `AGYFQ1:...` tokens.
-   - Paste an entire family group chat snippet containing multiple tokens; the plugin extracts, deduplicates per member, and renders a stacked breakdown bar.
-3. **One-Click Chinese / English Switch**
-   - Switch between **简体中文** and **English** directly from the toolbar popover, sidebar panel, or CLI (`set-lang`), synced across UI and generated chat summaries.
-4. **3 Token Accounting Metrics**
-   - **Effective Tokens (Recommended)**: `Input + Output + 10% × CacheRead`, avoiding inflated raw counts from high cache hits.
-   - **Total Tokens**: `Input + CacheRead + Output`.
-   - **Non-Cache Tokens**: `Input + Output`.
-5. **Privacy First**
-   - Read-only local parsing of `conversations/*.db`.
-   - Exported `FQ2:...` tokens contain only nickname, random member ID, cycle timestamps, aggregated token counts, and remaining fraction—**never emails, file paths, or prompts**.
+3. **Compact Offline Tokens (`FQ2:...`) & One-Click EN/ZH Switch**
+   - Manual fallback with ~50–70 char `FQ2:` tokens (backward-compatible with `AGYFQ1:`).
+   - Switch between **简体中文** and **English** across UI, summaries, and CLI.
 
 ---
 
@@ -49,38 +43,10 @@ chmod +x ./install.sh ./uninstall.sh
 ./install.sh
 ```
 
-Restart Antigravity (or enable **Family Quota** in Customizations) to see the weekly quota ring badge on the **far left of the top toolbar**, or open the **Family Quota** sidebar panel.
-
----
-
-## Weekly Workflow
-
-1. Each member clicks **Copy Weekly Token** (`FQ2:...`) and drops it into the family chat.
-2. Anyone opens **Family Merge**, pastes the whole chat log, clicks **Calculate Share**, and copies the summary back to the group or clicks **Archive Week** for monthly tracking.
-
----
-
-## CLI Usage
-
-```bash
-# Inspect local weekly usage
-node ~/.gemini/config/plugins/agy-family-quota/scripts/cli.mjs status
-
-# Set nickname and export a compact FQ2 token
-node ~/.gemini/config/plugins/agy-family-quota/scripts/cli.mjs export --name "Alex"
-
-# Switch language (zh-CN or en)
-node ~/.gemini/config/plugins/agy-family-quota/scripts/cli.mjs set-lang en
-
-# Merge group chat tokens (including local usage)
-node ~/.gemini/config/plugins/agy-family-quota/scripts/cli.mjs merge "<chat log>" --include-self --pool gemini --lang en
-```
-
 ---
 
 ## Uninstall
 
 - Windows: `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1`
 - macOS / Linux: `./uninstall.sh`
-
-(Historical weekly archives are preserved by default; pass `--purge-data` to remove them.)
+(Pass `--purge-data` to also remove archived weekly data.)
