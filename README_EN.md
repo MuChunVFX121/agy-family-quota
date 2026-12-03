@@ -2,11 +2,7 @@
 
 # agy-family-quota (Antigravity Family Weekly Quota Tracker)
 
-<<<<<<< HEAD
-[![Version](https://img.shields.io/badge/version-v0.5.0-38bdf8.svg)](https://github.com/MuChunVFX121/agy-family-quota)
-=======
 [![Version](https://img.shields.io/badge/version-v0.5.2-38bdf8.svg)](https://github.com/MuChunVFX121/agy-family-quota)
->>>>>>> 7aec53b (feat: 精简模型池与历史周报，并新增检查更新与一键原地更新功能 (v0.5.2))
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.5-339933.svg)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-zero-a78bfa.svg)](#architecture-security--privacy)
