@@ -1,8 +1,8 @@
 {
   "name": "agy-family-quota",
-  "displayName": "家庭周额度",
-  "version": "0.1.0",
-  "description": "统计 Antigravity 家庭组成员个人 Token 消耗占本周总额度的百分比，支持离线群聊口令合并与月度汇总。",
+  "displayName": "家庭周额度 / Family Quota",
+  "version": "0.2.0",
+  "description": "统计 Antigravity 家庭组成员个人消耗占本周总额度的百分比，支持超短口令离线合并与中英文切换。/ Track each member's % share of Antigravity weekly quota with compact offline tokens and EN/ZH switch.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "查看我本周各模型池的周额度消耗与占比",

@@ -12,7 +12,9 @@ import {
   buildPersonalWeeklyReport,
   mergeFamilyReports,
   aggregateMonthlyArchives,
-  computeMetricTokens
+  computeMetricTokens,
+  formatGroupSummaryText,
+  formatMonthlySummaryText
 } from '../lib/calculator.mjs';
 import { encodeWeeklyToken, decodeWeeklyToken, extractTokensFromText } from '../lib/token-codec.mjs';
 import { getDevToolsPortFile } from '../lib/paths.mjs';
@@ -170,11 +172,11 @@ test('powertools-reader 正确解析周池、按活跃账号去重并处理缺�
   }
 });
 
-test('口令编解码、群聊批量提取、防篡改与隐私隔离', () => {
+test('超短 FQ2 口令编解码、防篡改、兼容旧版 AGYFQ1 混排提取与隐私隔离', () => {
   const now = 1796290000000;
   const reset = now + 2 * 86400_000;
   const report = buildPersonalWeeklyReport({
-    memberId: 'mem-a',
+    memberId: 'ffb48d3a',
     memberName: '爸爸',
     now,
     powertools: {
@@ -184,28 +186,31 @@ test('口令编解码、群聊批量提取、防篡改与隐私隔离', () => {
       ]
     },
     requests: [
-      { id: '1', billedAtMs: now - 10000, model: 'Gemini 4 Neon', inputTokens: 1000, cacheReadTokens: 2000, outputTokens: 500, thinkingTokens: 100 }
+      { id: '1', billedAtMs: now - 10000, model: 'Gemini 4 Neon', inputTokens: 1000, cacheReadTokens: 5_000_000_000, outputTokens: 500, thinkingTokens: 100 }
     ]
   });
 
   const token = encodeWeeklyToken(report);
-  assert.ok(token.startsWith('AGYFQ1:'));
+  assert.ok(token.startsWith('FQ2:'));
+  assert.ok(token.length < 90, `期望超短口令 < 90 字符，实际 ${token.length}`);
   assert.equal(token.includes('@'), false);
 
   const decoded = decodeWeeklyToken(token);
-  assert.equal(decoded.memberId, 'mem-a');
+  assert.equal(decoded.memberId, 'ffb48d3a');
   assert.equal(decoded.memberName, '爸爸');
   assert.equal(decoded.pools.gemini.in, 1000);
-  assert.equal(decoded.pools.gemini.cr, 2000);
+  assert.equal(decoded.pools.gemini.cr, 5_000_000_000);
   assert.equal(decoded.pools.gemini.out, 500);
+  assert.ok(Math.abs(decoded.pools.gemini.rem - 0.6) < 0.0002);
 
-  // 篡改签名或内容必须报错
-  const tampered = token.slice(0, -1) + (token.endsWith('0') ? '1' : '0');
+  // 篡改内容必须报错
+  const tampered = token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A');
   assert.throws(() => decodeWeeklyToken(tampered), /校验码/);
 
-  // 群聊混排粘贴：同成员两条不同时间口令取最新 + 另一位成员口令
-  const olderRep = { ...report, generatedAtMs: now - 5000 };
-  const newerRep = { ...report, generatedAtMs: now };
+  // 群聊混排粘贴：同时混排旧版 AGYFQ1 与新版 FQ2（同成员取最新）
+  const legacyOld = encodeWeeklyToken({ ...report, generatedAtMs: now - 5000 }, { legacyV1: true });
+  assert.ok(legacyOld.startsWith('AGYFQ1:'));
+  const newerV2 = encodeWeeklyToken({ ...report, generatedAtMs: now });
   const momRep = buildPersonalWeeklyReport({
     memberId: 'mem-b',
     memberName: '妈妈',
@@ -220,14 +225,15 @@ test('口令编解码、群聊批量提取、防篡改与隐私隔离', () => {
   });
 
   const chatLog = `
-    爸爸 20:01: 这是我之前的 ${encodeWeeklyToken(olderRep)}
+    爸爸 20:01: 这是我之前的 ${legacyOld}
     妈妈 20:05: ${encodeWeeklyToken(momRep)} 算我一份
-    爸爸 20:10: 发个最新的 ${encodeWeeklyToken(newerRep)}
+    爸爸 20:10: 发个最新的 ${newerV2}
   `;
   const extracted = extractTokensFromText(chatLog);
   assert.equal(extracted.totalFound, 3);
   assert.equal(extracted.reports.length, 2);
-  const dadExtracted = extracted.reports.find(r => r.memberId === 'mem-a');
+  const dadExtracted = extracted.reports.find(r => r.memberId === 'ffb48d3a');
+  assert.equal(dadExtracted.v, 2);
   assert.equal(dadExtracted.generatedAtMs, now);
 });
 
@@ -314,17 +320,20 @@ test('DevToolsActivePort 路径解析与宿主动作全链路处理', async () =
     const env = { ANTIGRAVITY_APP_DATA_DIR: appDataDir, AGY_FAMILY_QUOTA_DATA_DIR: pluginDataDir };
     const handle = createHostActionHandler({ env, home: tempHome, pluginDataDir });
 
-    const updated = await handle('settings.update', { memberName: '姐姐', defaultMetric: 'total' });
+    const updated = await handle('settings.update', { memberName: '姐姐', defaultMetric: 'total', language: 'en' });
     assert.equal(updated.config.memberName, '姐姐');
     assert.equal(updated.config.defaultMetric, 'total');
+    assert.equal(updated.config.language, 'en');
 
     const ov = await handle('overview', {});
     assert.equal(ov.config.memberName, '姐姐');
-    assert.ok(ov.token.startsWith('AGYFQ1:'));
+    assert.ok(ov.token.startsWith('FQ2:'));
 
-    const merged = await handle('merge', { text: ov.token, includeSelf: true, poolKey: 'gemini', metric: 'total', overrideRemainingFraction: 0.7 });
+    const merged = await handle('merge', { text: ov.token, includeSelf: true, poolKey: 'gemini', metric: 'total', overrideRemainingFraction: 0.7, language: 'en' });
     assert.equal(merged.merged.memberCount, 1);
     assert.ok(Math.abs(merged.merged.groupUsedPct - 30) < 1e-9);
+    assert.match(merged.summaryText, /Family Weekly Quota/);
+    assert.match(formatGroupSummaryText(merged.merged, 'zh-CN'), /家庭周额度统计/);
 
     const saved = await handle('archives.save', {
       weekKey: merged.merged.weekKey,
@@ -334,8 +343,10 @@ test('DevToolsActivePort 路径解析与宿主动作全链路处理', async () =
     });
     assert.equal(saved.ok, true);
 
-    const listed = await handle('archives.list', { poolKey: 'gemini' });
+    const listed = await handle('archives.list', { poolKey: 'gemini', language: 'en' });
     assert.equal(listed.archives.length, 1);
+    assert.match(listed.monthly.summaryText, /Family Quota Monthly Summary/);
+    assert.match(formatMonthlySummaryText(listed.monthly, 'zh-CN'), /家庭额度月度汇总/);
 
     const deleted = await handle('archives.delete', { id: saved.record.id });
     assert.equal(deleted.ok, true);
