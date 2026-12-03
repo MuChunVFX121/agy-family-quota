@@ -2,7 +2,11 @@
 
 # agy-family-quota（Antigravity 家庭周额度统计插件）
 
+<<<<<<< HEAD
 [![Version](https://img.shields.io/badge/version-v0.5.0-38bdf8.svg)](https://github.com/MuChunVFX121/agy-family-quota)
+=======
+[![Version](https://img.shields.io/badge/version-v0.5.2-38bdf8.svg)](https://github.com/MuChunVFX121/agy-family-quota)
+>>>>>>> 7aec53b (feat: 精简模型池与历史周报，并新增检查更新与一键原地更新功能 (v0.5.2))
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.5-339933.svg)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-zero-a78bfa.svg)](#架构与隐私安全说明)
@@ -46,10 +50,10 @@
 3. **活跃期自定义间隔同步，闲置零请求**
    - 支持自定义同步间隔（1~1440 分钟，默认 `15` 分钟）。
    - 系统在触发定时同步前会校验本地消费指纹：**仅当本机产生新的使用消耗时才上传加密汇总；Antigravity 闲置不用期间发出请求数为 `0`**。
-4. **3 种计量口径 · 中英文切换 · 历史月报**
+4. **3 种计量口径 · 中英文切换 · 历史周报**
    - 支持 **有效 Token（默认推荐）**（`输入 + 输出 + 10% × 缓存读取`）、**总 Token**、**非缓存 Token**。
    - 顶部弹窗、右侧边栏、群聊播报模板与 CLI 均支持 **简体中文 / English** 一键切换。
-   - 一键保存每周快照，按自然月累计每位成员的月消耗占比与周均周额度占比。
+   - 一键保存每周快照，随时按周回看各池成员占比堆积图、明细与群播报文本。
 
 ---
 
@@ -62,7 +66,7 @@
 | 手动填入剩余%校准全员周额度占比 | 支持 | 自动读取实时采样，免手填 |
 | 7d / 5h 官方剩余比例与精确重置倒计时 | — | 自动复用实时采样数据 |
 | 顶部工具栏实时进度圆环 + 悬浮弹窗 | 支持 | 支持（自动停靠 `5h` 指标左侧） |
-| 历史周报归档、月度累计与群聊播报 | 支持 | 支持 |
+| 历史周报归档与群聊播报 | 支持 | 支持 |
 
 ---
 
@@ -123,7 +127,7 @@ chmod +x ./install.sh ./uninstall.sh
 
 1. **创建家庭（仅 1 人操作一次）**：打开面板 **「家庭共享」** → 设置自己的活跃同步间隔（默认 `15` 分）→ 点击 **「创建家庭」**。
 2. **一键邀请朋友加入**：点击 **「复制邀请指令给朋友」** 发给家人/队友，对方粘贴给自己的 Antigravity 即可全自动安装并加入；若对方已安装，也可直接复制 `FGR1:...` 家庭码点击 **「加入」**。
-3. **日常自动互看**：使用期间按间隔自动同步；随时点击 **「复制群播报」** 或 **「归档本周」** 用于月底结算。
+3. **日常自动互看**：使用期间按间隔自动同步；随时点击 **「复制群播报」** 或 **「归档本周」**，并在 **「历史周报」** 随时回看往周明细。
 
 ### 常用 CLI 命令
 
@@ -134,7 +138,17 @@ node scripts/cli.mjs sync-create 15       # 创建家庭并设 15 分钟活跃�
 node scripts/cli.mjs sync-join "FGR1:..." # 加入家庭并立即同步
 node scripts/cli.mjs sync-invite          # 输出可发给朋友的 AI 一键安装邀请文案
 node scripts/cli.mjs sync-now             # 手动立即同步一次
+node scripts/cli.mjs check-update         # 检查 GitHub 是否有新版本
+node scripts/cli.mjs update               # 原地更新到本地插件目录（保留数据）
 ```
+
+---
+
+## 检查更新与更新插件
+
+- **界面一键更新**：打开面板点击右上角版本号胶囊（如 `v0.5.2`）即可检查更新；发现新版本后再次点击高亮的 **`更新 vX.Y.Z`** 按钮即可原地更新代码，**100% 保留家庭绑定码、配置与历史周报**，更新完成后重启 Antigravity 生效（面板未打开时保持 0 网络请求）。
+- **CLI 更新**：在插件目录执行 `node scripts/cli.mjs check-update` / `node scripts/cli.mjs update`。
+- **AI 一句话更新**：也可以直接对 Antigravity 说「帮我把 agy-family-quota 更新到 GitHub 最新版并覆盖安装」。
 
 ---
 

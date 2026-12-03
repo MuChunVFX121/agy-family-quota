@@ -11,6 +11,7 @@ const INSTALL_ITEMS = [
   'plugin.json',
   'package.json',
   'README.md',
+  'README_EN.md',
   'assets',
   'lib',
   'sidecars',

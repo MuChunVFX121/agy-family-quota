@@ -144,6 +144,34 @@ if (cmd === 'sync-invite') {
   process.exit(0);
 }
 
+if (cmd === 'check-update') {
+  const res = await handleAction('update.check', { force: true });
+  if (res.hasUpdate) {
+    console.log(
+      lang === 'en'
+        ? `Update available: v${res.currentVersion} -> v${res.latestVersion} (${res.repoUrl}). Run "node scripts/cli.mjs update" to install.`
+        : `发现新版本：v${res.currentVersion} -> v${res.latestVersion}（${res.repoUrl}），可执行 node scripts/cli.mjs update 原地更新。`
+    );
+  } else {
+    console.log(
+      lang === 'en'
+        ? `Already up to date (v${res.currentVersion}).`
+        : `当前已是最新版本（v${res.currentVersion}）。`
+    );
+  }
+  process.exit(0);
+}
+
+if (cmd === 'update') {
+  const res = await handleAction('update.apply', {});
+  console.log(
+    lang === 'en'
+      ? `Updated ${res.fromVersion} -> ${res.toVersion} at ${res.targetDir}. Restart Antigravity to apply.`
+      : `已更新插件：v${res.fromVersion} -> v${res.toVersion}（${res.targetDir}），重启 Antigravity 后生效。`
+  );
+  process.exit(0);
+}
+
 if (cmd === 'status') {
   if (typeof flags.name === 'string' && flags.name.trim()) {
     store.updateConfig({ memberName: flags.name.trim() });
@@ -204,4 +232,6 @@ Usage / 用法：
   node scripts/cli.mjs sync-now
   node scripts/cli.mjs sync-status
   node scripts/cli.mjs sync-invite [--lang zh-CN|en]
-  node scripts/cli.mjs sync-leave`);
+  node scripts/cli.mjs sync-leave
+  node scripts/cli.mjs check-update
+  node scripts/cli.mjs update`);

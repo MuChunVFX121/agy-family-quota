@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -29,6 +29,12 @@ import {
   createSyncScheduler
 } from '../lib/family-sync.mjs';
 import { createFamilyStore } from '../lib/store.mjs';
+import {
+  compareVersions,
+  parseGitHubRepo,
+  checkForUpdate,
+  performSelfUpdate
+} from '../lib/updater.mjs';
 
 function encodeVarint(num) {
   let n = BigInt(num);
@@ -511,5 +517,80 @@ test('零账号 FGR1 绑定码、AES-256-GCM 端到端加密、多成员同步�
   } finally {
     rmSync(tempDirA, { recursive: true, force: true });
     rmSync(tempDirB, { recursive: true, force: true });
+  }
+});
+
+test('版本比较、GitHub 更新检查与隔离沙盒原地更新', async () => {
+  assert.equal(compareVersions('0.5.2', '0.5.1'), 1);
+  assert.equal(compareVersions('0.10.0', '0.2.0'), 1);
+  assert.equal(compareVersions('v1.0.0', '1.0.0'), 0);
+  assert.equal(compareVersions('0.5.0', '0.5.1'), -1);
+
+  const parsed = parseGitHubRepo('https://github.com/MuChunVFX121/agy-family-quota.git');
+  assert.equal(parsed.owner, 'MuChunVFX121');
+  assert.equal(parsed.repo, 'agy-family-quota');
+  assert.equal(parsed.repoUrl, 'https://github.com/MuChunVFX121/agy-family-quota');
+
+  // raw GitHub 命中更新
+  const chk1 = await checkForUpdate({
+    repoUrl: 'https://github.com/MuChunVFX121/agy-family-quota',
+    currentVersion: '0.5.1',
+    fetchImpl: async url => {
+      assert.ok(url.includes('raw.githubusercontent.com/MuChunVFX121/agy-family-quota/main/package.json'));
+      return { ok: true, status: 200, json: async () => ({ version: '0.6.0' }) };
+    }
+  });
+  assert.equal(chk1.hasUpdate, true);
+  assert.equal(chk1.latestVersion, '0.6.0');
+
+  // raw 返回 404 时回退 GitHub Contents API
+  const chk2 = await checkForUpdate({
+    repoUrl: 'https://github.com/MuChunVFX121/agy-family-quota',
+    currentVersion: '0.6.0',
+    fetchImpl: async url => {
+      if (url.includes('raw.githubusercontent.com')) {
+        return { ok: false, status: 404 };
+      }
+      assert.ok(url.includes('api.github.com/repos/MuChunVFX121/agy-family-quota/contents/package.json'));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          content: Buffer.from(JSON.stringify({ version: '0.6.0' }), 'utf8').toString('base64')
+        })
+      };
+    }
+  });
+  assert.equal(chk2.hasUpdate, false);
+
+  // 隔离沙盒原地覆盖更新，不影响临近 plugin_data 目录
+  const root = mkdtempSync(join(tmpdir(), 'agy-fq-upd-test-'));
+  try {
+    const srcDir = join(root, 'source');
+    const targetDir = join(root, 'plugins', 'agy-family-quota');
+    const dataDir = join(root, 'plugin_data', 'agy-family-quota');
+    mkdirSync(join(srcDir, 'lib'), { recursive: true });
+    mkdirSync(join(targetDir, 'lib'), { recursive: true });
+    mkdirSync(dataDir, { recursive: true });
+
+    writeFileSync(join(targetDir, 'package.json'), JSON.stringify({ name: 'agy-family-quota', version: '0.5.1' }));
+    writeFileSync(join(targetDir, 'plugin.json'), JSON.stringify({ name: 'agy-family-quota', version: '0.5.1' }));
+    writeFileSync(join(targetDir, 'lib', 'titlebar-client.js'), 'old');
+    writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ memberName: '保持不变' }));
+
+    writeFileSync(join(srcDir, 'package.json'), JSON.stringify({ name: 'agy-family-quota', version: '0.5.2' }));
+    writeFileSync(join(srcDir, 'plugin.json'), JSON.stringify({ name: 'agy-family-quota', version: '0.5.2' }));
+    writeFileSync(join(srcDir, 'lib', 'titlebar-client.js'), 'new-v0.5.2');
+
+    const updRes = await performSelfUpdate({ targetDir, sourceDirOverride: srcDir });
+    assert.equal(updRes.updated, true);
+    assert.equal(updRes.fromVersion, '0.5.1');
+    assert.equal(updRes.toVersion, '0.5.2');
+    assert.equal(updRes.restartRequired, true);
+
+    const cfg = JSON.parse(readFileSync(join(dataDir, 'config.json'), 'utf8'));
+    assert.equal(cfg.memberName, '保持不变');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

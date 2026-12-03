@@ -2,7 +2,11 @@
 
 # agy-family-quota (Antigravity Family Weekly Quota Tracker)
 
+<<<<<<< HEAD
 [![Version](https://img.shields.io/badge/version-v0.5.0-38bdf8.svg)](https://github.com/MuChunVFX121/agy-family-quota)
+=======
+[![Version](https://img.shields.io/badge/version-v0.5.2-38bdf8.svg)](https://github.com/MuChunVFX121/agy-family-quota)
+>>>>>>> 7aec53b (feat: 精简模型池与历史周报，并新增检查更新与一键原地更新功能 (v0.5.2))
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.5-339933.svg)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-zero-a78bfa.svg)](#architecture-security--privacy)
@@ -46,10 +50,10 @@ An **account-free, zero-backend, zero-dependency** companion plugin for **Antigr
 3. **Custom Active-Only Sync Interval (Zero Idle Traffic)**
    - Configure any sync interval from `1` to `1440` minutes (default `15`).
    - Checks a local usage fingerprint before every sync tick: **uploads only when new local usage is detected; sends `0` requests while idle**.
-4. **3 Token Metrics · EN/ZH Toggle · Weekly Archives & Monthly Rollup**
+4. **3 Token Metrics · EN/ZH Toggle · Weekly History Archives**
    - Switch between **Effective Tokens (Recommended)** (`Input + Output + 10% × CacheRead`), **Total Tokens**, and **Non-Cache Tokens**.
    - One-click **EN / 中文** toggle across the topbar popover, sidebar UI, group summaries, and CLI.
-   - Archive weekly snapshots locally and aggregate cumulative monthly shares.
+   - Archive weekly snapshots locally to review past member shares, stacked bars, and copy weekly summaries anytime.
 
 ---
 
@@ -62,7 +66,7 @@ An **account-free, zero-backend, zero-dependency** companion plugin for **Antigr
 | Manual remaining % calibration for group share math | Yes | Automatic live sampling |
 | Live 7d & 5h remaining % + exact reset countdowns | — | Automatically reused |
 | Topbar progress ring & compact popover UI | Yes | Yes (docked left of `5h` badge) |
-| Weekly archives, monthly rollup & chat summaries | Yes | Yes |
+| Weekly history archives & chat summaries | Yes | Yes |
 
 ---
 
@@ -126,7 +130,17 @@ node scripts/cli.mjs sync-create 15       # Create family with 15m active interv
 node scripts/cli.mjs sync-join "FGR1:..." # Join an existing family & sync
 node scripts/cli.mjs sync-invite          # Print ready-to-send AI invite prompt
 node scripts/cli.mjs sync-now             # Trigger immediate sync
+node scripts/cli.mjs check-update         # Check GitHub for newer release
+node scripts/cli.mjs update               # Self-update in place (preserves local data)
 ```
+
+---
+
+## Updating
+
+- **In-App One-Click Update**: Click the version pill (e.g., `v0.5.2`) in the top-right of the panel to check GitHub; when an update is available, click the highlighted **`Update vX.Y.Z`** button to update in place while **preserving your config, bind code, and weekly archives**, then restart Antigravity (sends 0 background requests when panel is closed).
+- **CLI**: Run `node scripts/cli.mjs check-update` or `node scripts/cli.mjs update`.
+- **Ask AI**: Tell Antigravity `"Please update agy-family-quota to the latest GitHub version in place"`.
 
 ---
 
