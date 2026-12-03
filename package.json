@@ -1,0 +1,18 @@
+{
+  "name": "agy-family-quota",
+  "version": "0.1.0",
+  "description": "Antigravity 家庭组周额度统计补充插件：纯本地解析会话 Token 与周额度池占比，支持群聊口令零后端合并。",
+  "type": "module",
+  "private": false,
+  "scripts": {
+    "test": "node --test tests/calculator.test.mjs",
+    "cli": "node scripts/cli.mjs",
+    "start": "node sidecars/family-quota/main.mjs --port 19487",
+    "install-plugin": "node scripts/install.mjs",
+    "uninstall-plugin": "node scripts/install.mjs --uninstall"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "license": "MIT"
+}
