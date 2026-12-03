@@ -27,6 +27,7 @@ import {
   encryptTokenPayload,
   decryptTokenPayload,
   resolveCanonicalWeekKey,
+  buildSyncedReports,
   syncFamilyRoom,
   createSyncScheduler
 } from '../lib/family-sync.mjs';
@@ -783,6 +784,77 @@ test('空白纯净 Antigravity 原生 7d/5h 自采样、稳定周标识与混合
     const geminiPool = ov.report.detailedPools.find(p => p.key === 'gemini');
     assert.ok(Math.abs(geminiPool.remainingPct - 78) < 0.01);
     assert.ok(Math.abs(geminiPool.fiveHour.remainingPct - 65) < 0.01);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('跨周重置时自动隔离上周离线成员缓存，防止串周与重复累计', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-fq-crosswk-'));
+  try {
+    const store = createFamilyStore(tmp);
+    const room = createFamilyRoom();
+    const week1Reset = Date.UTC(2026, 11, 10, 8, 0, 0); // 2026-12-10
+    const week2Reset = Date.UTC(2026, 11, 17, 8, 0, 0); // 2026-12-17
+    const dec9 = Date.UTC(2026, 11, 9, 18, 0, 0);
+    const dec11 = Date.UTC(2026, 11, 11, 10, 0, 0);
+
+    const peerWeek1 = {
+      v: 1,
+      memberId: 'peer-b',
+      memberName: 'Bob',
+      generatedAtMs: dec9,
+      weekKey: '2026-12-10',
+      pools: { gemini: { reset: week1Reset, start: week1Reset - WEEKLY_MS, rem: 0.2, in: 80_000_000, cr: 0, out: 0, req: 100 } }
+    };
+    // 种子缓存里存在上周（2026-12-10）成员 B 的 80M 数据
+    store.writeSyncCache({ updatedAtMs: dec9, reports: [peerWeek1] });
+
+    const selfWeek2 = {
+      v: 1,
+      memberId: 'self-a',
+      memberName: 'Alice',
+      generatedAtMs: dec11,
+      weekKey: '2026-12-17',
+      pools: { gemini: { reset: week2Reset, start: week2Reset - WEEKLY_MS, rem: 0.95, in: 2_000_000, cr: 0, out: 0, req: 5 } }
+    };
+
+    // buildSyncedReports 不应把上周 Bob 混入新一周
+    const liveOnly = buildSyncedReports(store, selfWeek2, dec11);
+    assert.equal(liveOnly.length, 1);
+    assert.equal(liveOnly[0].memberId, 'self-a');
+
+    // syncFamilyRoom 触发后：Bob 应被保留在旧周归档 2026-12-10，新周 2026-12-17 中只有 Alice
+    const mockFetch = async (_url, init = {}) => {
+      if ((init.method || 'GET') === 'POST') return { ok: true, status: 200, text: async () => '' };
+      return { ok: true, status: 200, text: async () => '' };
+    };
+    const syncRes = await syncFamilyRoom({
+      bindCode: room.bindCode,
+      overview: { report: selfWeek2 },
+      store,
+      fetchImpl: mockFetch,
+      forcePush: true,
+      now: dec11
+    });
+    assert.equal(syncRes.reports.length, 1);
+    assert.equal(syncRes.reports[0].memberId, 'self-a');
+
+    const archives = store.listArchives();
+    const wk1 = archives.find(a => a.id === '2026-12-10');
+    const wk2 = archives.find(a => a.id === '2026-12-17');
+    assert.ok(wk1);
+    assert.ok(wk2);
+    assert.equal(wk1.reports.length, 1);
+    assert.equal(wk1.reports[0].memberId, 'peer-b');
+    assert.equal(wk2.reports.length, 1);
+    assert.equal(wk2.reports[0].memberId, 'self-a');
+
+    // 12月当月汇总中 Bob 累计严格等于 80M（不会重复计入两周成为 160M）
+    const decMonthly = aggregateMonthlyArchives(archives, { month: '2026-12', poolKey: 'gemini', metric: 'effective' });
+    const bobRow = decMonthly.members.find(m => m.memberId === 'peer-b');
+    assert.equal(bobRow.totalValue, 80_000_000);
+    assert.equal(bobRow.weeksParticipated, 1);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
