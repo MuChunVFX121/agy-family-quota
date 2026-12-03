@@ -2,7 +2,7 @@
 
 # agy-family-quota（Antigravity 家庭周额度统计插件）
 
-[![Version](https://img.shields.io/badge/version-v0.5.2-38bdf8.svg)](https://github.com/MuChunVFX121/agy-family-quota)
+[![Version](https://img.shields.io/badge/version-v0.6.0-38bdf8.svg)](https://github.com/MuChunVFX121/agy-family-quota)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.5-339933.svg)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-zero-a78bfa.svg)](#架构与隐私安全说明)
@@ -46,10 +46,10 @@
 3. **活跃期自定义间隔同步，闲置零请求**
    - 支持自定义同步间隔（1~1440 分钟，默认 `15` 分钟）。
    - 系统在触发定时同步前会校验本地消费指纹：**仅当本机产生新的使用消耗时才上传加密汇总；Antigravity 闲置不用期间发出请求数为 `0`**。
-4. **3 种计量口径 · 中英文切换 · 历史周报**
+4. **3 种计量口径 · 中英文切换 · 实时历史统计（当月 / 周报 / 累计）**
    - 支持 **有效 Token（默认推荐）**（`输入 + 输出 + 10% × 缓存读取`）、**总 Token**、**非缓存 Token**。
    - 顶部弹窗、右侧边栏、群聊播报模板与 CLI 均支持 **简体中文 / English** 一键切换。
-   - 一键保存每周快照，随时按周回看各池成员占比堆积图、明细与群播报文本。
+   - **当月 / 周报 / 累计全自动实时滚动**：每次同步自动留档并实时合并本周数据，支持 **「双池综合」**（按每周消耗的周额度百分点跨池公平归一化到 100%，方便月底结算）、历史每周明细与全周期总统计。
 
 ---
 
@@ -62,7 +62,7 @@
 | 手动填入剩余%校准全员周额度占比 | 支持 | 自动读取实时采样，免手填 |
 | 7d / 5h 官方剩余比例与精确重置倒计时 | — | 自动复用实时采样数据 |
 | 顶部工具栏实时进度圆环 + 悬浮弹窗 | 支持 | 支持（自动停靠 `5h` 指标左侧） |
-| 历史周报归档与群聊播报 | 支持 | 支持 |
+| 实时当月结算占比、历史周报与累计总统计 | 支持 | 支持 |
 
 ---
 

@@ -594,3 +594,124 @@ test('版本比较、GitHub 更新检查与隔离沙盒原地更新', async () =
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('双池综合当月结算占比、同步自动快照去重与零归档实时历史统计', async () => {
+  // 1) 成员 A 只用 3p，成员 B 只用 gemini，各消耗各自池子 20% 的周额度 -> 双池综合应各占 50%
+  const archives = [
+    {
+      id: '2026-12-03',
+      weekKey: '2026-12-03',
+      month: '2026-12',
+      isLive: true,
+      reports: [
+        {
+          v: 1,
+          memberId: 'mA',
+          memberName: 'Alice',
+          generatedAtMs: 1000,
+          weekKey: '2026-12-03',
+          pools: {
+            gemini: { in: 0, cr: 0, out: 0, req: 0, rem: 0.8 },
+            '3p': { in: 500_000, cr: 0, out: 0, req: 10, rem: 0.8 }
+          }
+        },
+        {
+          v: 1,
+          memberId: 'mB',
+          memberName: 'Bob',
+          generatedAtMs: 1000,
+          weekKey: '2026-12-03',
+          pools: {
+            gemini: { in: 5_000_000, cr: 0, out: 0, req: 20, rem: 0.8 },
+            '3p': { in: 0, cr: 0, out: 0, req: 0, rem: 0.8 }
+          }
+        }
+      ]
+    },
+    {
+      id: '2026-11-26',
+      weekKey: '2026-11-26',
+      month: '2026-11',
+      reports: [
+        {
+          v: 1,
+          memberId: 'mA',
+          memberName: 'Alice',
+          generatedAtMs: 500,
+          weekKey: '2026-11-26',
+          pools: {
+            gemini: { in: 300_000, cr: 0, out: 0, req: 5, rem: 0.7 },
+            '3p': { in: 0, cr: 0, out: 0, req: 0, rem: 1.0 }
+          }
+        }
+      ]
+    }
+  ];
+
+  const decCombined = aggregateMonthlyArchives(archives, {
+    month: '2026-12',
+    poolKey: 'combined',
+    metric: 'effective',
+    language: 'zh-CN'
+  });
+  assert.equal(decCombined.weekCount, 1);
+  assert.equal(decCombined.includesLiveWeek, true);
+  assert.equal(decCombined.members.length, 2);
+  const sumShare = decCombined.members.reduce((s, m) => s + m.shareOfMonthGroupPct, 0);
+  assert.ok(Math.abs(sumShare - 100) < 0.01);
+  // Bob 消耗了 5M，Alice 只消耗了 500K，但在双池综合周额度权重下应公平各占 50%
+  assert.ok(Math.abs(decCombined.members[0].shareOfMonthGroupPct - 50) < 0.01);
+  assert.ok(Math.abs(decCombined.members[1].shareOfMonthGroupPct - 50) < 0.01);
+
+  const allTime = aggregateMonthlyArchives(archives, {
+    month: '',
+    poolKey: 'combined',
+    metric: 'effective',
+    language: 'zh-CN'
+  });
+  assert.equal(allTime.weekCount, 2);
+  assert.equal(allTime.isAllTime, true);
+  assert.ok(formatMonthlySummaryText(allTime, 'zh-CN').includes('全周期累计汇总'));
+
+  // 2) store.upsertWeeklySnapshot 保留离线成员 + 宿主 archives.list 在零手动归档下也有实时统计
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-fq-hist-'));
+  try {
+    const appDataDir = join(tmp, 'app');
+    const pluginDataDir = join(tmp, 'data');
+    mkdirSync(appDataDir, { recursive: true });
+    mkdirSync(pluginDataDir, { recursive: true });
+
+    const store = createFamilyStore(pluginDataDir);
+    store.upsertWeeklySnapshot({
+      weekKey: '2026-12-03',
+      reports: [
+        { v: 1, memberId: 'offline-peer', memberName: 'Peer', generatedAtMs: 1000, weekKey: '2026-12-03', pools: { gemini: { in: 1000, cr: 0, out: 0, req: 1, rem: 0.9 } } }
+      ]
+    });
+    store.upsertWeeklySnapshot({
+      weekKey: '2026-12-03',
+      reports: [
+        { v: 1, memberId: 'local-me', memberName: 'Me', generatedAtMs: 2000, weekKey: '2026-12-03', pools: { gemini: { in: 2000, cr: 0, out: 0, req: 2, rem: 0.9 } } }
+      ]
+    });
+    const saved = store.listArchives().find(a => a.id === '2026-12-03');
+    assert.equal(saved.reports.length, 2);
+
+    // 新沙盒零手动归档，直接调用 archives.list 应返回实时 weekly/monthly/total
+    const cleanDataDir = join(tmp, 'clean-data');
+    mkdirSync(cleanDataDir, { recursive: true });
+    const handler = createHostActionHandler({
+      env: { ...process.env, ANTIGRAVITY_APP_DATA_DIR: appDataDir, AGY_FAMILY_QUOTA_DATA_DIR: cleanDataDir },
+      home: tmp
+    });
+    const hist = await handler('archives.list', { poolKey: 'combined', language: 'zh-CN' });
+    assert.ok(hist.weekly);
+    assert.equal(hist.weekly.isLive, true);
+    assert.equal(hist.monthly.weekCount, 1);
+    assert.equal(hist.monthly.includesLiveWeek, true);
+    assert.equal(hist.total.weekCount, 1);
+    assert.equal(hist.total.isAllTime, true);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
