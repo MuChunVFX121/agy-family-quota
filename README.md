@@ -2,7 +2,7 @@
 
 # agy-family-quota（Antigravity 家庭周额度统计插件）
 
-[![Version](https://img.shields.io/badge/version-v0.7.1-38bdf8.svg)](https://github.com/MuChunVFX121/agy-family-quota)
+[![Version](https://img.shields.io/badge/version-v0.7.2-38bdf8.svg)](https://github.com/MuChunVFX121/agy-family-quota)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.5-339933.svg)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-zero-a78bfa.svg)](#架构与隐私安全说明)

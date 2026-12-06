@@ -138,6 +138,27 @@ if (cmd === 'sync-leave') {
   process.exit(0);
 }
 
+if (cmd === 'sync-remove') {
+  const memberId = String(rest[0] || flags.id || '').trim();
+  if (!memberId) {
+    console.error(lang === 'en' ? 'Usage: cli.mjs sync-remove <memberId>' : '用法: cli.mjs sync-remove <成员ID>');
+    process.exit(1);
+  }
+  const res = await handleAction('sync.removeMember', {
+    memberId,
+    poolKey: typeof flags.pool === 'string' ? flags.pool : undefined,
+    metric: typeof flags.metric === 'string' ? flags.metric : undefined,
+    language: lang
+  });
+  console.log(
+    lang === 'en'
+      ? `Removed member ${memberId}. Remaining members: ${res.reports.length}`
+      : `已从家庭列表移除成员 ${memberId}，当前剩余成员数：${res.reports.length}`
+  );
+  if (res.summaryText) console.log(res.summaryText);
+  process.exit(0);
+}
+
 if (cmd === 'sync-invite') {
   const res = await handleAction('sync.getInvitePrompt', { language: lang });
   console.log(res.invitePrompt);
@@ -232,6 +253,7 @@ Usage / 用法：
   node scripts/cli.mjs sync-now
   node scripts/cli.mjs sync-status
   node scripts/cli.mjs sync-invite [--lang zh-CN|en]
+  node scripts/cli.mjs sync-remove <memberId>
   node scripts/cli.mjs sync-leave
   node scripts/cli.mjs check-update
   node scripts/cli.mjs update`);

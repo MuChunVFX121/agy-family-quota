@@ -789,7 +789,7 @@ test('空白纯净 Antigravity 原生 7d/5h 自采样、稳定周标识与混合
   }
 });
 
-test('跨周重置时自动隔离上周离线成员缓存，防止串周与重复累计', async () => {
+test('跨周重置时保留家庭成员名单，同时按池隔离上周数据防止串周与重复累计', async () => {
   const tmp = mkdtempSync(join(tmpdir(), 'agy-fq-crosswk-'));
   try {
     const store = createFamilyStore(tmp);
@@ -819,12 +819,11 @@ test('跨周重置时自动隔离上周离线成员缓存，防止串周与重�
       pools: { gemini: { reset: week2Reset, start: week2Reset - WEEKLY_MS, rem: 0.95, in: 2_000_000, cr: 0, out: 0, req: 5 } }
     };
 
-    // buildSyncedReports 不应把上周 Bob 混入新一周
-    const liveOnly = buildSyncedReports(store, selfWeek2, dec11);
-    assert.equal(liveOnly.length, 1);
-    assert.equal(liveOnly[0].memberId, 'self-a');
+    // buildSyncedReports 保留全部家庭成员（Bob 不会自动消失）
+    const liveReports = buildSyncedReports(store, selfWeek2);
+    assert.equal(liveReports.length, 2);
 
-    // syncFamilyRoom 触发后：Bob 应被保留在旧周归档 2026-12-10，新周 2026-12-17 中只有 Alice
+    // syncFamilyRoom 触发后：Bob 仍在实时家庭名单中，但在新周归档与实时合并统计中被按池置零防串周
     const mockFetch = async (_url, init = {}) => {
       if ((init.method || 'GET') === 'POST') return { ok: true, status: 200, text: async () => '' };
       return { ok: true, status: 200, text: async () => '' };
@@ -837,8 +836,19 @@ test('跨周重置时自动隔离上周离线成员缓存，防止串周与重�
       forcePush: true,
       now: dec11
     });
-    assert.equal(syncRes.reports.length, 1);
-    assert.equal(syncRes.reports[0].memberId, 'self-a');
+    assert.equal(syncRes.reports.length, 2);
+
+    const mergedWeek2 = mergeFamilyReports({ reports: syncRes.reports, poolKey: 'gemini', metric: 'effective' });
+    assert.equal(mergedWeek2.memberCount, 2);
+    const mergedAlice = mergedWeek2.members.find(m => m.memberId === 'self-a');
+    const mergedBob = mergedWeek2.members.find(m => m.memberId === 'peer-b');
+    assert.equal(mergedAlice.staleInPool, false);
+    assert.equal(mergedAlice.value, 2_000_000);
+    assert.ok(Math.abs(mergedAlice.shareOfWeeklyQuotaPct - 5) < 1e-9);
+    assert.equal(mergedBob.staleInPool, true);
+    assert.equal(mergedBob.value, 0);
+    assert.equal(mergedBob.shareOfWeeklyQuotaPct, 0);
+    assert.match(formatGroupSummaryText(mergedWeek2, 'zh-CN'), /待新周期同步/);
 
     const archives = store.listArchives();
     const wk1 = archives.find(a => a.id === '2026-12-10');
@@ -855,6 +865,180 @@ test('跨周重置时自动隔离上周离线成员缓存，防止串周与重�
     const bobRow = decMonthly.members.find(m => m.memberId === 'peer-b');
     assert.equal(bobRow.totalValue, 80_000_000);
     assert.equal(bobRow.weeksParticipated, 1);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('单池提前重置与无 reset 成员：未重置池保留统计、不丢人、不重复建档', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-fq-singlepool-'));
+  try {
+    const store = createFamilyStore(tmp);
+    const room = createFamilyRoom();
+    const resetDec10Gemini = Date.UTC(2026, 11, 10, 8, 49, 20);
+    const resetDec10_3p = Date.UTC(2026, 11, 10, 10, 47, 45);
+    const resetDec13Gemini = Date.UTC(2026, 11, 13, 1, 38, 38);
+    const dec4 = Date.UTC(2026, 11, 4, 15, 0, 0);
+    const dec5Night = Date.UTC(2026, 11, 5, 13, 24, 19); // 12-05 21:24 UTC+8
+    const dec6Morning = Date.UTC(2026, 11, 6, 2, 2, 0); // 12-06 10:02 UTC+8
+
+    const memberB = {
+      v: 2,
+      memberId: 'peer-b',
+      memberName: '打小皮',
+      generatedAtMs: dec4,
+      weekKey: '2026-12-10',
+      pools: {
+        gemini: { reset: resetDec10Gemini, start: resetDec10Gemini - WEEKLY_MS, rem: 0.9, in: 3_000_000, cr: 0, out: 0, req: 10 },
+        '3p': { reset: resetDec10_3p, start: resetDec10_3p - WEEKLY_MS, rem: 0.4, in: 1_000_000, cr: 0, out: 0, req: 5 }
+      }
+    };
+    const memberC = {
+      v: 2,
+      memberId: 'peer-c',
+      memberName: 'pro',
+      generatedAtMs: dec5Night,
+      weekKey: '2026-12-06',
+      pools: {
+        gemini: { reset: null, start: null, rem: null, in: 2_000_000, cr: 0, out: 0, req: 20 },
+        '3p': { reset: null, start: null, rem: null, in: 4_500_000, cr: 0, out: 0, req: 30 }
+      }
+    };
+    store.writeSyncCache({ updatedAtMs: dec5Night, reports: [memberB, memberC] });
+
+    const selfReport = {
+      v: 1,
+      memberId: 'self-a',
+      memberName: '沐春',
+      generatedAtMs: dec6Morning,
+      weekKey: '2026-12-13',
+      pools: {
+        gemini: { reset: resetDec13Gemini, start: resetDec13Gemini - WEEKLY_MS, rem: 0.98, in: 2_700_000, cr: 0, out: 0, req: 40 },
+        '3p': { reset: resetDec10_3p, start: resetDec10_3p - WEEKLY_MS, rem: 0, in: 1_000_000, cr: 0, out: 0, req: 9 }
+      }
+    };
+
+    const mockFetch = async (_url, init = {}) => {
+      if ((init.method || 'GET') === 'POST') return { ok: true, status: 200, text: async () => '' };
+      return { ok: true, status: 200, text: async () => '' };
+    };
+    const syncRes = await syncFamilyRoom({
+      bindCode: room.bindCode,
+      overview: { report: selfReport },
+      store,
+      fetchImpl: mockFetch,
+      forcePush: true,
+      now: dec6Morning
+    });
+
+    assert.equal(syncRes.reports.length, 3);
+
+    // gemini 池：3人都在，但仅本机处于 12-13 新周期，B/C 置零标待同步
+    const gemMerged = mergeFamilyReports({ reports: syncRes.reports, poolKey: 'gemini', metric: 'total' });
+    assert.equal(gemMerged.memberCount, 3);
+    assert.equal(gemMerged.members.find(m => m.memberId === 'self-a').value, 2_700_000);
+    assert.equal(gemMerged.members.find(m => m.memberId === 'peer-b').staleInPool, true);
+    assert.equal(gemMerged.members.find(m => m.memberId === 'peer-b').value, 0);
+    assert.equal(gemMerged.members.find(m => m.memberId === 'peer-c').staleInPool, true);
+    assert.equal(gemMerged.members.find(m => m.memberId === 'peer-c').value, 0);
+
+    // 3p 池仍在 12-10，三人全部同周期，消耗完整呈现
+    const tpMerged = mergeFamilyReports({ reports: syncRes.reports, poolKey: '3p', metric: 'total' });
+    assert.equal(tpMerged.memberCount, 3);
+    assert.equal(tpMerged.members.every(m => !m.staleInPool), true);
+    assert.equal(tpMerged.members.find(m => m.memberId === 'self-a').value, 1_000_000);
+    assert.equal(tpMerged.members.find(m => m.memberId === 'peer-b').value, 1_000_000);
+    assert.equal(tpMerged.members.find(m => m.memberId === 'peer-c').value, 4_500_000);
+
+    // 归档中不应拆分出重复的 2026-12-06，pro 应并入 2026-12-10
+    const archives = store.listArchives();
+    assert.equal(archives.some(a => a.id === '2026-12-06'), false);
+    const wk10 = archives.find(a => a.id === '2026-12-10');
+    const wk13 = archives.find(a => a.id === '2026-12-13');
+    assert.ok(wk10);
+    assert.ok(wk13);
+    assert.equal(wk10.reports.length, 3);
+    assert.equal(wk13.reports.length, 1);
+    assert.equal(wk13.reports[0].memberId, 'self-a');
+
+    // 12月月度汇总不重复计算 pro 和 3p 池
+    const decTotal = aggregateMonthlyArchives(archives, { month: '2026-12', poolKey: 'combined', metric: 'total' });
+    assert.equal(decTotal.members.find(m => m.memberId === 'peer-c').totalValue, 6_500_000);
+    assert.equal(decTotal.members.find(m => m.memberId === 'self-a').totalValue, 3_700_000);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('长期未上线成员不会自动消失，且手动移除后不因中继旧消息复活', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-fq-manualrm-'));
+  try {
+    const appDataDir = join(tmp, '.gemini', 'antigravity');
+    const pluginDataDir = join(appDataDir, 'plugin_data', 'agy-family-quota');
+    mkdirSync(join(appDataDir, 'conversations'), { recursive: true });
+    const env = { ANTIGRAVITY_APP_DATA_DIR: appDataDir, AGY_FAMILY_QUOTA_DATA_DIR: pluginDataDir };
+
+    const room = createFamilyRoom();
+    const now = Date.UTC(2026, 11, 20, 10, 0, 0);
+    const thirtyDaysAgo = now - 30 * 86400_000;
+    const store = createFamilyStore(pluginDataDir);
+    store.updateConfig({
+      memberName: '我',
+      sync: { enabled: true, bindCode: room.bindCode, intervalMin: 15 }
+    });
+
+    const oldPeer = {
+      v: 1,
+      memberId: 'old-peer',
+      memberName: '老王',
+      generatedAtMs: thirtyDaysAgo,
+      weekKey: '2026-11-22',
+      pools: { gemini: { reset: thirtyDaysAgo + 86400_000, rem: 0.5, in: 5_000_000, cr: 0, out: 0, req: 10 } }
+    };
+    const oldCipher = encryptTokenPayload(encodeWeeklyToken(oldPeer), room.keyHex);
+    store.writeSyncCache({ updatedAtMs: thirtyDaysAgo, reports: [oldPeer] });
+
+    const relayMessages = [{ event: 'message', message: oldCipher }];
+    const mockFetch = async (_url, init = {}) => {
+      if ((init.method || 'GET') === 'POST') return new Response('{}', { status: 200 });
+      return new Response(relayMessages.map(m => JSON.stringify(m)).join('\n'), { status: 200 });
+    };
+
+    const handle = createHostActionHandler({ env, home: tmp, pluginDataDir, fetchImpl: mockFetch });
+
+    // 30天前的成员依然保留，不会因为超期而消失
+    const st1 = await handle('sync.status', {});
+    assert.equal(st1.reports.length, 2);
+    assert.ok(st1.reports.some(r => r.memberId === 'old-peer'));
+
+    // 不能移除当前设备自己
+    await assert.rejects(
+      () => handle('sync.removeMember', { memberId: st1.selfMemberId }),
+      /不能移除当前设备/
+    );
+
+    // 手动移除老王
+    const rmRes = await handle('sync.removeMember', { memberId: 'old-peer' });
+    assert.equal(rmRes.reports.length, 1);
+    assert.equal(rmRes.reports.some(r => r.memberId === 'old-peer'), false);
+
+    // 立即同步拉取到中继里老王的旧消息，也不应复活
+    const syncAfterRm = await handle('sync.now', { forcePush: false });
+    assert.equal(syncAfterRm.reports.length, 1);
+    assert.equal(syncAfterRm.reports.some(r => r.memberId === 'old-peer'), false);
+
+    // 如果老王后续以更新的时间戳重新上报，则允许重新加入
+    const newerPeer = {
+      ...oldPeer,
+      generatedAtMs: Date.now() + 60_000
+    };
+    relayMessages.push({
+      event: 'message',
+      message: encryptTokenPayload(encodeWeeklyToken(newerPeer), room.keyHex)
+    });
+    const syncRejoined = await handle('sync.now', { forcePush: false });
+    assert.equal(syncRejoined.reports.length, 2);
+    assert.ok(syncRejoined.reports.some(r => r.memberId === 'old-peer'));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
