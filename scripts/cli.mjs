@@ -123,10 +123,11 @@ if (cmd === 'sync-status') {
     console.log(lang === 'en' ? 'Family sync is not bound.' : '当前未绑定家庭共享组。');
     process.exit(0);
   }
+  const memberCnt = res.merged?.memberCount || res.reports.length;
   console.log(
     lang === 'en'
-      ? `Family sync: ${res.bindCodeMasked} | Interval: ${res.intervalMin}m | Members: ${res.reports.length}`
-      : `家庭同步：${res.bindCodeMasked} | 活跃间隔：${res.intervalMin} 分钟 | 成员数：${res.reports.length}`
+      ? `Family sync: ${res.bindCodeMasked} | Interval: ${res.intervalMin}m | Members: ${memberCnt} (${res.reports.length} devices)`
+      : `家庭同步：${res.bindCodeMasked} | 活跃间隔：${res.intervalMin} 分钟 | 成员数：${memberCnt}（共 ${res.reports.length} 台设备）`
   );
   if (res.summaryText) console.log(res.summaryText);
   process.exit(0);
@@ -152,8 +153,52 @@ if (cmd === 'sync-remove') {
   });
   console.log(
     lang === 'en'
-      ? `Removed member ${memberId}. Remaining members: ${res.reports.length}`
-      : `已从家庭列表移除成员 ${memberId}，当前剩余成员数：${res.reports.length}`
+      ? `Removed member ${memberId}. Remaining members: ${res.merged?.memberCount || res.reports.length}`
+      : `已从家庭列表移除成员 ${memberId}，当前剩余成员数：${res.merged?.memberCount || res.reports.length}`
+  );
+  if (res.summaryText) console.log(res.summaryText);
+  process.exit(0);
+}
+
+if (cmd === 'sync-merge') {
+  const sourceMemberId = String(rest[0] || flags.from || '').trim();
+  const targetMemberId = String(rest[1] || flags.to || '').trim();
+  if (!sourceMemberId || !targetMemberId) {
+    console.error(lang === 'en' ? 'Usage: cli.mjs sync-merge <sourceId> <targetId>' : '用法: cli.mjs sync-merge <源成员ID> <目标成员ID>');
+    process.exit(1);
+  }
+  const res = await handleAction('sync.mergeMember', {
+    sourceMemberId,
+    targetMemberId,
+    poolKey: typeof flags.pool === 'string' ? flags.pool : undefined,
+    metric: typeof flags.metric === 'string' ? flags.metric : undefined,
+    language: lang
+  });
+  console.log(
+    lang === 'en'
+      ? `Merged ${sourceMemberId} into ${targetMemberId}. Active members: ${res.merged?.memberCount || res.reports.length}`
+      : `已将设备 ${sourceMemberId} 合并到 ${targetMemberId}，当前成员数：${res.merged?.memberCount || res.reports.length}`
+  );
+  if (res.summaryText) console.log(res.summaryText);
+  process.exit(0);
+}
+
+if (cmd === 'sync-unmerge') {
+  const memberId = String(rest[0] || flags.id || '').trim();
+  if (!memberId) {
+    console.error(lang === 'en' ? 'Usage: cli.mjs sync-unmerge <memberId>' : '用法: cli.mjs sync-unmerge <成员ID>');
+    process.exit(1);
+  }
+  const res = await handleAction('sync.unmergeMember', {
+    memberId,
+    poolKey: typeof flags.pool === 'string' ? flags.pool : undefined,
+    metric: typeof flags.metric === 'string' ? flags.metric : undefined,
+    language: lang
+  });
+  console.log(
+    lang === 'en'
+      ? `Unmerged ${memberId}. Active members: ${res.merged?.memberCount || res.reports.length}`
+      : `已拆分设备 ${memberId}，当前成员数：${res.merged?.memberCount || res.reports.length}`
   );
   if (res.summaryText) console.log(res.summaryText);
   process.exit(0);
@@ -254,6 +299,8 @@ Usage / 用法：
   node scripts/cli.mjs sync-status
   node scripts/cli.mjs sync-invite [--lang zh-CN|en]
   node scripts/cli.mjs sync-remove <memberId>
+  node scripts/cli.mjs sync-merge <sourceId> <targetId>
+  node scripts/cli.mjs sync-unmerge <memberId>
   node scripts/cli.mjs sync-leave
   node scripts/cli.mjs check-update
   node scripts/cli.mjs update`);

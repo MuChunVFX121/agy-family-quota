@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { fields, string } from '../lib/protobuf.mjs';
 import { scanAllConversationRequests, classifyPool } from '../lib/conversations.mjs';
-import { readPowertoolsWeeklyPools, readMergedQuotaPools, WEEKLY_MS } from '../lib/powertools-reader.mjs';
+import { hashAccountEmail, readPowertoolsWeeklyPools, readMergedQuotaPools, WEEKLY_MS } from '../lib/powertools-reader.mjs';
 import {
   buildPersonalWeeklyReport,
   mergeFamilyReports,
@@ -1039,6 +1039,91 @@ test('长期未上线成员不会自动消失，且手动移除后不因中继�
     const syncRejoined = await handle('sync.now', { forcePush: false });
     assert.equal(syncRejoined.reports.length, 2);
     assert.ok(syncRejoined.reports.some(r => r.memberId === 'old-peer'));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('同账号不同电脑自动累加合并、FQ2 携带匿名 accountId 与手动合并/拆分', async () => {
+  const acctId = hashAccountEmail('SameUser@example.com');
+  assert.match(acctId, /^[0-9a-f]{8}$/);
+  assert.equal(acctId, hashAccountEmail(' sameuser@example.com '));
+
+  const now = Date.UTC(2026, 11, 9, 10, 0, 0);
+  const reset = now + 4 * 86400_000;
+  const dev1 = {
+    v: 1,
+    memberId: 'aaaa1111',
+    accountId: acctId,
+    memberName: '打小皮',
+    generatedAtMs: now - 3600_000,
+    weekKey: '2026-12-13',
+    pools: { gemini: { reset, start: reset - WEEKLY_MS, rem: 0.5, at: now - 3600_000, in: 100_000_000, cr: 0, out: 0, req: 400 } }
+  };
+  const dev2 = {
+    v: 1,
+    memberId: 'bbbb2222',
+    accountId: acctId,
+    memberName: '打小皮',
+    generatedAtMs: now,
+    weekKey: '2026-12-13',
+    pools: { gemini: { reset, start: reset - WEEKLY_MS, rem: 0.45, at: now, in: 20_000_000, cr: 0, out: 0, req: 50 } }
+  };
+
+  // FQ2 编解码应保留 accountId 且绝不出现邮箱明文
+  const fq2 = encodeWeeklyToken(dev1);
+  assert.equal(fq2.includes('example.com'), false);
+  const decoded = decodeWeeklyToken(fq2);
+  assert.equal(decoded.memberId, 'aaaa1111');
+  assert.equal(decoded.accountId, acctId);
+
+  // 同 accountId 的两台设备在 mergeFamilyReports 中自动归并为 1 人且消耗累加
+  const autoMerged = mergeFamilyReports({ reports: [dev1, dev2], poolKey: 'gemini', metric: 'total' });
+  assert.equal(autoMerged.memberCount, 1);
+  assert.equal(autoMerged.members[0].deviceCount, 2);
+  assert.equal(autoMerged.members[0].value, 120_000_000);
+  assert.equal(autoMerged.members[0].usage.req, 450);
+  assert.equal(autoMerged.members[0].staleInPool, false);
+  assert.match(formatGroupSummaryText(autoMerged, 'zh-CN'), /2台设备/);
+
+  // 老版本未携带 accountId 时，通过 sync.mergeMember / sync.unmergeMember 手动合并与拆分
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-fq-merge-'));
+  try {
+    const appDataDir = join(tmp, '.gemini', 'antigravity');
+    const pluginDataDir = join(appDataDir, 'plugin_data', 'agy-family-quota');
+    mkdirSync(join(appDataDir, 'conversations'), { recursive: true });
+    const env = { ANTIGRAVITY_APP_DATA_DIR: appDataDir, AGY_FAMILY_QUOTA_DATA_DIR: pluginDataDir };
+    const room = createFamilyRoom();
+    const store = createFamilyStore(pluginDataDir);
+    store.updateConfig({
+      memberName: '沐春',
+      sync: { enabled: true, bindCode: room.bindCode, intervalMin: 15 }
+    });
+    const oldDevA = { ...dev1, accountId: undefined };
+    const oldDevB = { ...dev2, accountId: undefined };
+    store.writeSyncCache({ updatedAtMs: now, reports: [oldDevA, oldDevB] });
+
+    const handle = createHostActionHandler({ env, home: tmp, pluginDataDir });
+    const before = await handle('sync.status', { poolKey: 'gemini', metric: 'total' });
+    assert.equal(before.merged.memberCount, 3);
+
+    const afterMerge = await handle('sync.mergeMember', {
+      sourceMemberId: 'bbbb2222',
+      targetMemberId: 'aaaa1111',
+      poolKey: 'gemini',
+      metric: 'total'
+    });
+    assert.equal(afterMerge.merged.memberCount, 2);
+    const mergedPeer = afterMerge.merged.members.find(m => m.memberId === 'aaaa1111');
+    assert.equal(mergedPeer.deviceCount, 2);
+    assert.equal(mergedPeer.value, 120_000_000);
+
+    const afterUnmerge = await handle('sync.unmergeMember', {
+      memberId: 'aaaa1111',
+      poolKey: 'gemini',
+      metric: 'total'
+    });
+    assert.equal(afterUnmerge.merged.memberCount, 3);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

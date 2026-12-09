@@ -1,7 +1,7 @@
 {
   "name": "agy-family-quota",
   "displayName": "家庭周额度 / Family Quota",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "description": "统计 Antigravity 家庭组成员个人消耗占本周总额度的百分比，支持零账号端到端加密实时同步、当月结算占比与中英文切换。/ Track each member's % share of Antigravity weekly quota with account-free E2E sync, monthly settlement shares, and EN/ZH switch.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
