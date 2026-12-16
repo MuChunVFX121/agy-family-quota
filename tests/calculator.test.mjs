@@ -29,7 +29,9 @@ import {
   resolveCanonicalWeekKey,
   buildSyncedReports,
   syncFamilyRoom,
-  createSyncScheduler
+  createSyncScheduler,
+  isValidReportTimestamp,
+  computeUsageFingerprint
 } from '../lib/family-sync.mjs';
 import { createFamilyStore } from '../lib/store.mjs';
 import {
@@ -1124,6 +1126,209 @@ test('同账号不同电脑自动累加合并、FQ2 携带匿名 accountId 与�
       metric: 'total'
     });
     assert.equal(afterUnmerge.merged.memberCount, 3);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('脏缓存时间戳自愈：剔除 NaN/超未来污染记录并允许正常同步覆盖', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-fq-corrupt-ts-'));
+  try {
+    const store = createFamilyStore(tmp);
+    const room = createFamilyRoom();
+    const now = Date.UTC(2026, 11, 16, 6, 0, 0);
+    const reset = Date.UTC(2026, 11, 20, 1, 38, 38);
+
+    assert.equal(isValidReportTimestamp(1.6565588538217416e+19, now), false);
+    assert.equal(isValidReportTimestamp(NaN, now), false);
+    assert.equal(isValidReportTimestamp(now, now), true);
+
+    store.updateConfig({
+      memberName: '朋友',
+      sync: { enabled: true, bindCode: room.bindCode, intervalMin: 15 }
+    });
+
+    // 复现 v0.7.2 解析 v0.7.3 错位产生的超大未来时间戳脏缓存
+    const poisonedPeer = {
+      v: 2,
+      memberId: 'ffb48d3a',
+      memberName: '沐春',
+      generatedAtMs: 1.6565588538217416e+19,
+      weekKey: '2026-12-20',
+      pools: { gemini: { reset, start: reset - WEEKLY_MS, rem: 0.84, in: 50_000_000, cr: 0, out: 0, req: 100 } }
+    };
+    store.writeSyncCache({ updatedAtMs: now - 3600_000, reports: [poisonedPeer] });
+
+    const selfReport = {
+      v: 1,
+      memberId: 'self-dev',
+      memberName: '朋友',
+      generatedAtMs: now,
+      weekKey: '2026-12-20',
+      pools: { gemini: { reset, start: reset - WEEKLY_MS, rem: 0.84, in: 1_000_000, cr: 0, out: 0, req: 10 } }
+    };
+
+    // buildSyncedReports 自动剔除脏缓存记录
+    const cleaned = buildSyncedReports(store, selfReport, now);
+    assert.equal(cleaned.length, 1);
+    assert.equal(cleaned[0].memberId, 'self-dev');
+
+    // store.upsertWeeklySnapshot 也不应写入脏时间戳记录
+    store.upsertWeeklySnapshot({ weekKey: '2026-12-20', reports: [poisonedPeer, selfReport], now });
+    const arc = store.listArchives().find(a => a.id === '2026-12-20');
+    assert.ok(arc);
+    assert.equal(arc.reports.length, 1);
+    assert.equal(arc.reports[0].memberId, 'self-dev');
+
+    // 中继里有正常的沐春记录 + 一条超未来时间异常消息
+    const validPeer = {
+      v: 1,
+      memberId: 'ffb48d3a',
+      accountId: '89a9f1e6',
+      memberName: '沐春',
+      generatedAtMs: now - 300_000,
+      weekKey: '2026-12-20',
+      pools: { gemini: { reset, start: reset - WEEKLY_MS, rem: 0.84, in: 60_000_000, cr: 0, out: 0, req: 120 } }
+    };
+    const futurePeer = {
+      v: 1,
+      memberId: 'bad-future',
+      memberName: '异常成员',
+      generatedAtMs: now + 10 * 86400_000,
+      weekKey: '2026-12-20',
+      pools: { gemini: { reset, start: reset - WEEKLY_MS, rem: 0.84, in: 1_000, cr: 0, out: 0, req: 1 } }
+    };
+    const relayLines = [
+      JSON.stringify({ event: 'message', message: encryptTokenPayload(encodeWeeklyToken(validPeer), room.keyHex) }),
+      JSON.stringify({ event: 'message', message: encryptTokenPayload(encodeWeeklyToken(futurePeer), room.keyHex) })
+    ].join('\n');
+
+    const mockFetch = async (_url, init = {}) => {
+      if ((init.method || 'GET') === 'POST') return new Response('{}', { status: 200 });
+      return new Response(relayLines, { status: 200 });
+    };
+
+    const syncRes = await syncFamilyRoom({
+      bindCode: room.bindCode,
+      overview: { report: selfReport },
+      store,
+      fetchImpl: mockFetch,
+      forcePush: false,
+      now
+    });
+
+    const peerAfter = syncRes.reports.find(r => r.memberId === 'ffb48d3a');
+    assert.ok(peerAfter);
+    assert.equal(peerAfter.generatedAtMs, now - 300_000);
+    assert.equal(syncRes.reports.some(r => r.memberId === 'bad-future'), false);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('跨周闲置自动 pullOnly 刷新且之后恢复零请求；存在脏缓存时触发自愈拉取', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-fq-idle-rollover-'));
+  try {
+    const store = createFamilyStore(tmp);
+    const room = createFamilyRoom();
+    const oldReset = Date.UTC(2026, 11, 13, 1, 39, 0);
+    const newReset = Date.UTC(2026, 11, 20, 1, 39, 0);
+    const oldSyncAt = Date.UTC(2026, 11, 12, 20, 12, 0);
+    const nowAfterRollover = Date.UTC(2026, 11, 16, 6, 0, 0);
+
+    const idleSelfOverview = {
+      report: {
+        v: 1,
+        memberId: 'idle-self',
+        memberName: 'BuLai',
+        generatedAtMs: nowAfterRollover,
+        weekKey: '2026-12-13',
+        pools: {
+          gemini: { reset: oldReset, start: oldReset - WEEKLY_MS, rem: 0.0168, in: 11_000_000, cr: 0, out: 0, req: 400 }
+        }
+      }
+    };
+    const fp = computeUsageFingerprint(idleSelfOverview);
+
+    store.updateConfig({
+      memberId: 'idle-self',
+      memberName: 'BuLai',
+      sync: {
+        enabled: true,
+        bindCode: room.bindCode,
+        intervalMin: 15,
+        lastPushedFingerprint: fp,
+        lastPushAtMs: oldSyncAt,
+        lastPullAtMs: oldSyncAt
+      }
+    });
+
+    const peerNewCycle = {
+      v: 1,
+      memberId: 'peer-active',
+      memberName: '沐春',
+      generatedAtMs: nowAfterRollover - 600_000,
+      weekKey: '2026-12-20',
+      pools: {
+        gemini: { reset: newReset, start: newReset - WEEKLY_MS, rem: 0.84, in: 50_000_000, cr: 0, out: 0, req: 1000 }
+      }
+    };
+    const relayLines = JSON.stringify({
+      event: 'message',
+      message: encryptTokenPayload(encodeWeeklyToken(peerNewCycle), room.keyHex)
+    });
+
+    const methods = [];
+    const mockFetch = async (_url, init = {}) => {
+      const m = (init.method || 'GET').toUpperCase();
+      methods.push(m);
+      if (m === 'POST') return new Response('{}', { status: 200 });
+      return new Response(relayLines, { status: 200 });
+    };
+
+    const scheduler = createSyncScheduler({
+      pluginDataDir: tmp,
+      fetchImpl: mockFetch,
+      collectOverview: ({ now }) => ({
+        ...idleSelfOverview,
+        report: { ...idleSelfOverview.report, generatedAtMs: now }
+      })
+    });
+
+    // 1) 跨周后首次 tick：尽管本机 fingerprint 未变，应发起一次仅 GET 的 pullOnly 拉取新周数据
+    const r1 = await scheduler.tick(nowAfterRollover);
+    assert.equal(r1.synced, true);
+    assert.equal(r1.pullOnly, true);
+    assert.deepEqual(methods, ['GET']);
+    assert.equal(r1.reports.some(r => r.memberId === 'peer-active' && r.weekKey === '2026-12-20'), true);
+
+    // 2) 过了间隔再次 tick（且新周期尚未过期）：无新消耗应恢复闲置零请求
+    methods.length = 0;
+    const r2 = await scheduler.tick(nowAfterRollover + 20 * 60_000);
+    assert.equal(r2.skipped, 'idle');
+    assert.deepEqual(methods, []);
+
+    // 3) 若缓存中存在脏时间戳记录，下次到达间隔时自动触发一次 pullOnly 自愈
+    const curReports = store.readSyncCache().reports;
+    store.writeSyncCache({
+      updatedAtMs: nowAfterRollover + 20 * 60_000,
+      reports: [
+        ...curReports,
+        {
+          v: 2,
+          memberId: 'bad-cache',
+          memberName: '毒缓存',
+          generatedAtMs: 1.6565588538217416e+19,
+          weekKey: '2026-12-20',
+          pools: { gemini: { reset: newReset, rem: 0.84, in: 1, cr: 0, out: 0, req: 1 } }
+        }
+      ]
+    });
+    const r3 = await scheduler.tick(nowAfterRollover + 40 * 60_000);
+    assert.equal(r3.synced, true);
+    assert.equal(r3.pullOnly, true);
+    assert.deepEqual(methods, ['GET']);
+    assert.equal(r3.reports.some(r => r.memberId === 'bad-cache'), false);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
