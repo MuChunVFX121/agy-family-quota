@@ -1,9 +1,26 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startFamilyQuotaWebUi } from '../../lib/web-ui.mjs';
 import { startTitlebarIntegration } from '../../lib/titlebar-host.mjs';
 import { createSyncScheduler } from '../../lib/family-sync.mjs';
+
+const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const WATCH_FILES = [
+  join(pluginRoot, 'package.json'),
+  join(pluginRoot, 'lib', 'titlebar-client.js'),
+  join(pluginRoot, 'lib', 'web-ui.mjs')
+];
+
+function snapshotMtimes() {
+  return WATCH_FILES.map(p => {
+    try {
+      return statSync(p).mtimeMs;
+    } catch {
+      return 0;
+    }
+  });
+}
 
 function parseCliPort(argv) {
   const idx = argv.indexOf('--port');
@@ -22,19 +39,45 @@ if (isMain) {
   const noTitlebar = argv.includes('--no-titlebar');
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
 
-  const closeWebUi = await startFamilyQuotaWebUi({ port });
-  const stopTitlebar = noTitlebar
+  let reloading = false;
+  let watchTimer = null;
+  let closeWebUi = async () => {};
+  let stopTitlebar = async () => {};
+  let syncScheduler = null;
+
+  async function gracefulExitForReload() {
+    if (reloading) return;
+    reloading = true;
+    if (watchTimer) {
+      clearInterval(watchTimer);
+      watchTimer = null;
+    }
+    syncScheduler?.stop();
+    await Promise.resolve(stopTitlebar()).catch(() => {});
+    await Promise.resolve(closeWebUi()).catch(() => {});
+    process.exit(0);
+  }
+
+  closeWebUi = await startFamilyQuotaWebUi({ port, onSelfUpdated: gracefulExitForReload });
+  stopTitlebar = noTitlebar
     ? async () => {}
-    : startTitlebarIntegration({ version: pkg.version });
-  const syncScheduler = noTitlebar ? null : createSyncScheduler();
+    : startTitlebarIntegration({ version: pkg.version, onSelfUpdated: gracefulExitForReload });
+  syncScheduler = noTitlebar ? null : createSyncScheduler();
   syncScheduler?.start();
+
+  // 监听关键文件覆盖更新，自动优雅退出交由 restart_policy: "always" 免重启 Antigravity 拉起新版
+  const initialMtimes = snapshotMtimes();
+  watchTimer = setInterval(() => {
+    const cur = snapshotMtimes();
+    if (cur.some((m, i) => m > 0 && initialMtimes[i] > 0 && m !== initialMtimes[i])) {
+      void gracefulExitForReload();
+    }
+  }, 5000);
+  watchTimer.unref?.();
 
   for (const sig of ['SIGINT', 'SIGTERM']) {
     process.on(sig, async () => {
-      syncScheduler?.stop();
-      await stopTitlebar();
-      await closeWebUi();
-      process.exit(0);
+      await gracefulExitForReload();
     });
   }
 }

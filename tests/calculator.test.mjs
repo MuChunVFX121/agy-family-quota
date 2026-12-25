@@ -1,13 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { utimesSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { fields, string } from '../lib/protobuf.mjs';
 import { scanAllConversationRequests, classifyPool } from '../lib/conversations.mjs';
-import { hashAccountEmail, readPowertoolsWeeklyPools, readMergedQuotaPools, WEEKLY_MS } from '../lib/powertools-reader.mjs';
+import {
+  hashAccountEmail,
+  readPowertoolsWeeklyPools,
+  readMergedQuotaPools,
+  isQuotaRefillJump,
+  inferRefillStartMs,
+  WEEKLY_MS
+} from '../lib/powertools-reader.mjs';
 import {
   buildPersonalWeeklyReport,
   mergeFamilyReports,
@@ -19,7 +26,7 @@ import {
 } from '../lib/calculator.mjs';
 import { encodeWeeklyToken, decodeWeeklyToken } from '../lib/token-codec.mjs';
 import { getDevToolsPortFile } from '../lib/paths.mjs';
-import { createHostActionHandler } from '../lib/titlebar-host.mjs';
+import { createHostActionHandler, buildTitlebarClientSource } from '../lib/titlebar-host.mjs';
 import {
   buildInvitePrompt,
   createFamilyRoom,
@@ -29,6 +36,8 @@ import {
   resolveCanonicalWeekKey,
   buildSyncedReports,
   syncFamilyRoom,
+  syncSharedCycleResetsFromReports,
+  persistCycleArchives,
   createSyncScheduler,
   isValidReportTimestamp,
   computeUsageFingerprint
@@ -1331,5 +1340,299 @@ test('跨周闲置自动 pullOnly 刷新且之后恢复零请求；存在脏缓�
     assert.equal(r3.reports.some(r => r.memberId === 'bad-cache'), false);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('同周期无改时重置：防抖、快照回升检测、起点反推与持久化防失忆', () => {
+  // 1) 防抖判据
+  assert.equal(isQuotaRefillJump(0.445, 0.450), false);
+  assert.equal(isQuotaRefillJump(0.50, 0.58), false);
+  assert.equal(isQuotaRefillJump(0.3055, 0.9846), true);
+  assert.equal(isQuotaRefillJump(0.88, 0.97), true); // delta=0.09 且 >=0.95
+
+  // 2) 空闲间隙反推起点
+  const lowAt = Date.parse('2026-12-25T00:18:04+08:00');
+  const firstMorningReq = Date.parse('2026-12-25T08:26:10+08:00');
+  const obsAt = Date.parse('2026-12-25T08:58:54+08:00');
+  const inferred = inferRefillStartMs({
+    lastLowAtMs: lowAt,
+    observedAtMs: obsAt,
+    refillFraction: 0.9846,
+    poolKey: 'gemini',
+    requests: [
+      { billedAtMs: lowAt - 10_000, model: 'Gemini 4 Neon', inputTokens: 100 },
+      { billedAtMs: firstMorningReq, model: 'Gemini 4 Neon', inputTokens: 200 },
+      { billedAtMs: firstMorningReq + 60_000, model: 'Gemini 4 Neon', inputTokens: 300 }
+    ]
+  });
+  assert.equal(inferred, firstMorningReq - 1000);
+
+  // 3) quota-snapshots.json 更新于 quota-samples.json 时正确触发重置，并持久化防后续下降失忆
+  const ptDir = mkdtempSync(join(tmpdir(), 'agy-fq-refill-pt-'));
+  const fqDir = mkdtempSync(join(tmpdir(), 'agy-fq-refill-fq-'));
+  try {
+    const email = 'family@example.com';
+    const acctId = hashAccountEmail(email);
+    const resetTimeMs = Date.parse('2026-12-30T18:21:41+08:00');
+
+    writeFileSync(join(ptDir, 'account-timeline.json'), JSON.stringify([
+      { email, sinceMs: resetTimeMs - WEEKLY_MS }
+    ]));
+    writeFileSync(join(ptDir, 'quota-samples.json'), JSON.stringify([
+      {
+        id: `${email}::gemini-weekly`,
+        resetTimeMs,
+        active: true,
+        // 故意模拟 agy-powertools lastAt 已推进但 checkpoints 未记录回升
+        lastAt: obsAt + 60_000,
+        checkpoints: [
+          { atMs: lowAt, fraction: 0.3055, observedTokens: 660_000_000, observedRequests: 3200 }
+        ]
+      }
+    ]));
+    writeFileSync(join(ptDir, 'quota-snapshots.json'), JSON.stringify({
+      [email]: {
+        email,
+        observedAt: obsAt,
+        buckets: [
+          {
+            bucketId: 'gemini-weekly',
+            window: 'weekly',
+            remainingFraction: 0.9846,
+            resetTimeMs
+          }
+        ]
+      }
+    }));
+
+    const requests = [
+      { id: 'old-1', billedAtMs: lowAt - 5000, model: 'Gemini 4 Neon', inputTokens: 10_000_000, cacheReadTokens: 0, outputTokens: 500_000 },
+      { id: 'new-1', billedAtMs: firstMorningReq, model: 'Gemini 4 Neon', inputTokens: 1000, cacheReadTokens: 0, outputTokens: 200 }
+    ];
+
+    const merged = readMergedQuotaPools({
+      pluginDataDir: fqDir,
+      powertoolsDataDir: ptDir,
+      targetAccountId: acctId,
+      now: obsAt + 60_000,
+      requests
+    });
+    const gem = merged.pools.find(p => p.key === 'gemini');
+    assert.ok(gem);
+    assert.equal(gem.remainingFraction, 0.9846);
+    assert.ok(gem.detectedRefill);
+    assert.equal(gem.refilledAtMs, firstMorningReq - 1000);
+    assert.equal(gem.refillEpoch, 2);
+
+    const store = createFamilyStore(fqDir);
+    store.recordCycleReset(gem.detectedRefill, obsAt + 60_000);
+
+    const report = buildPersonalWeeklyReport({
+      memberId: 'ffb48d3a',
+      memberName: '沐春',
+      accountId: acctId,
+      now: obsAt + 60_000,
+      powertools: merged,
+      requests
+    });
+    assert.equal(report.weekKey, '2026-12-30_r2');
+    assert.equal(report.pools.gemini.req, 1);
+    assert.equal(report.pools.gemini.in, 1000);
+    assert.equal(report.pools.gemini.start, firstMorningReq - 1000);
+
+    // 4) 模拟后续额度下降到 0.50，确认重启读取仍保留 cycle-resets.json 锚点不失忆
+    writeFileSync(join(ptDir, 'quota-snapshots.json'), JSON.stringify({
+      [email]: {
+        email,
+        observedAt: obsAt + 3600_000,
+        buckets: [
+          {
+            bucketId: 'gemini-weekly',
+            window: 'weekly',
+            remainingFraction: 0.50,
+            resetTimeMs
+          }
+        ]
+      }
+    }));
+    const mergedLater = readMergedQuotaPools({
+      pluginDataDir: fqDir,
+      powertoolsDataDir: ptDir,
+      targetAccountId: acctId,
+      now: obsAt + 3600_000,
+      requests
+    });
+    const gemLater = mergedLater.pools.find(p => p.key === 'gemini');
+    assert.equal(gemLater.cycleStartMs, firstMorningReq - 1000);
+    assert.equal(gemLater.refillEpoch, 2);
+  } finally {
+    rmSync(ptDir, { recursive: true, force: true });
+    rmSync(fqDir, { recursive: true, force: true });
+  }
+});
+
+test('原生 observeQuotaGroups 同周期重置检测、FQ2 尾缀扩展兼容、跨波次合并隔离与分档归档', () => {
+  const fqDir = mkdtempSync(join(tmpdir(), 'agy-fq-subcycle-'));
+  try {
+    const store = createFamilyStore(fqDir);
+    const resetMs = Date.parse('2026-12-30T18:21:00+08:00');
+    const lowAt = Date.parse('2026-12-25T00:18:00+08:00');
+    const refillReqAt = Date.parse('2026-12-25T08:26:00+08:00');
+    const obsAt = Date.parse('2026-12-25T09:00:00+08:00');
+    const acctId = hashAccountEmail('family@example.com');
+
+    // 1) 原生 observeQuotaGroups 先记录低点，再记录跳升
+    store.observeQuotaGroups(
+      [{ displayName: 'Gemini', buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.30, resetTimeMs: resetMs }] }],
+      [{ billedAtMs: lowAt - 1000, model: 'Gemini 4 Neon', inputTokens: 5000, cacheReadTokens: 0, outputTokens: 100 }],
+      lowAt,
+      { activeAccountId: acctId }
+    );
+    store.observeQuotaGroups(
+      [{ displayName: 'Gemini', buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.985, resetTimeMs: resetMs }] }],
+      [
+        { billedAtMs: lowAt - 1000, model: 'Gemini 4 Neon', inputTokens: 5000, cacheReadTokens: 0, outputTokens: 100 },
+        { billedAtMs: refillReqAt, model: 'Gemini 4 Neon', inputTokens: 800, cacheReadTokens: 0, outputTokens: 200 }
+      ],
+      obsAt,
+      { activeAccountId: acctId }
+    );
+    const savedResets = store.readCycleResets();
+    assert.equal(savedResets.length, 1);
+    assert.equal(savedResets[0].refillStartMs, refillReqAt - 1000);
+
+    // 2) FQ2 尾缀扩展编解码 + 模拟旧版只读到 pool 末尾也绝不出错
+    const newStart = refillReqAt - 1000;
+    const refilledRep = {
+      v: 2,
+      memberId: 'ffb48d3a',
+      accountId: acctId,
+      memberName: '沐春',
+      generatedAtMs: obsAt,
+      weekKey: '2026-12-30_r2',
+      pools: {
+        gemini: { reset: resetMs, start: newStart, rem: 0.9846, at: obsAt, in: 1000, cr: 0, out: 200, th: 0, req: 1 }
+      }
+    };
+    const encoded = encodeWeeklyToken(refilledRep);
+    const decoded = decodeWeeklyToken(encoded);
+    assert.equal(decoded.pools.gemini.start, Math.round(newStart / 60000) * 60000);
+    assert.equal(decoded.pools.gemini.in, 1000);
+    assert.equal(decoded.pools.gemini.req, 1);
+    // 确保包含 0xE1 扩展标志字节且校验码通过
+    const rawBuf = Buffer.from(encoded.slice(4), 'base64url');
+    assert.ok(rawBuf.includes(0xE1));
+
+    // 3) 跨波次合并隔离：旧波次离线成员标为 staleInPool，不混入新波次 Token 与 remainingFraction
+    const oldPeerRep = {
+      v: 2,
+      memberId: 'fb829557',
+      memberName: 'Bulai',
+      generatedAtMs: lowAt,
+      weekKey: '2026-12-30',
+      pools: {
+        gemini: { reset: resetMs, start: resetMs - WEEKLY_MS, rem: 0.3055, at: lowAt, in: 50_000_000, cr: 0, out: 5_000_000, th: 0, req: 500 }
+      }
+    };
+    const merged = mergeFamilyReports({
+      reports: [decoded, oldPeerRep],
+      poolKey: 'gemini',
+      metric: 'effective'
+    });
+    assert.equal(merged.isMidCycleRefill, true);
+    assert.ok(Math.abs(merged.groupUsedPct - 1.54) < 0.02);
+    const mSelf = merged.members.find(m => m.memberId === 'ffb48d3a');
+    const mOld = merged.members.find(m => m.memberId === 'fb829557');
+    assert.equal(mSelf.staleInPool, false);
+    assert.equal(mOld.staleInPool, true);
+    assert.equal(mOld.value, 0);
+
+    // 4) 分档归档：保留重置前 2026-12-30.json 不被覆写，新波次落盘为 2026-12-30_r2.json，且月度结算同时计入两波
+    store.upsertWeeklySnapshot({ weekKey: '2026-12-30', reports: [oldPeerRep], now: obsAt });
+    persistCycleArchives(store, [decoded], decoded, obsAt);
+
+    const archives = store.listArchives();
+    const arcOld = archives.find(a => a.id === '2026-12-30');
+    const arcNew = archives.find(a => a.id === '2026-12-30_r2');
+    assert.ok(arcOld, '旧波次归档 2026-12-30 必须保留');
+    assert.ok(arcNew, '新波次归档 2026-12-30_r2 必须独立落盘');
+    assert.equal(arcOld.reports[0].pools.gemini.in, 50_000_000);
+    assert.equal(arcNew.reports[0].pools.gemini.in, 1000);
+    assert.equal(resolveCanonicalWeekKey([decoded, oldPeerRep]), '2026-12-30_r2');
+
+    // 后上线队友同步后自动对齐最早 refillStartMs（保留本地更早的 refillReqAt - 1000）
+    const laterPeer = {
+      ...decoded,
+      memberId: '4db2ec70',
+      memberName: '打小皮',
+      pools: {
+        gemini: { ...decoded.pools.gemini, start: newStart + 25 * 60_000 }
+      }
+    };
+    syncSharedCycleResetsFromReports(store, [laterPeer], acctId, obsAt + 30 * 60_000);
+    assert.equal(store.readCycleResets()[0].refillStartMs, newStart);
+
+    // 月度结算同时累计两波
+    const monthly = aggregateMonthlyArchives(archives, {
+      month: '2026-12',
+      poolKey: 'gemini',
+      metric: 'effective'
+    });
+    assert.equal(monthly.weekCount, 2);
+  } finally {
+    rmSync(fqDir, { recursive: true, force: true });
+  }
+});
+
+test('会话扫描支持 minMtimeMs 过滤、eventsCache 缓存与 buildStamp 热替换注入', () => {
+  const tempRoot = mkdtempSync(join(tmpdir(), 'agy-fq-scan-opt-'));
+  try {
+    const convDir = join(tempRoot, 'conversations');
+    mkdirSync(convDir, { recursive: true });
+
+    const createSampleDb = (name, reqId, mtimeSec) => {
+      const dbPath = join(convDir, `${name}.db`);
+      const db = new DatabaseSync(dbPath);
+      db.exec(`
+        CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+        CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB);
+      `);
+      const tsMs = mtimeSec * 1000;
+      db.prepare('INSERT INTO steps (idx, metadata) VALUES (?, ?)').run(0, pbTimestamp(1, tsMs));
+      const usageBuf = Buffer.concat([pbVarint(2, 500), pbVarint(3, 100), pbVarint(5, 0)]);
+      const reqIdEntry = Buffer.concat([pbString(1, 'request_id'), pbString(2, reqId)]);
+      const chatBuf = Buffer.concat([pbString(21, 'Gemini 4 Neon'), pbBytes(4, usageBuf), pbBytes(20, reqIdEntry)]);
+      const genBuf = Buffer.concat([pbBytes(1, chatBuf), pbVarint(2, 0), pbString(4, 'exec-1')]);
+      db.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)').run(0, genBuf);
+      db.close();
+      utimesSync(dbPath, mtimeSec, mtimeSec);
+    };
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    createSampleDb('old-conv', 'req-old', nowSec - 20 * 86400);
+    createSampleDb('recent-conv', 'req-recent', nowSec - 3600);
+
+    // 1) 带 10 天 minMtimeMs 仅解析近期会话，仍保留总会话数
+    const filtered = scanAllConversationRequests(tempRoot, { minMtimeMs: (nowSec - 10 * 86400) * 1000 });
+    assert.equal(filtered.conversationCount, 2);
+    assert.equal(filtered.requests.length, 1);
+    assert.equal(filtered.requests[0].id, 'req-recent');
+
+    // 2) 再次扫描应命中 eventsCache 并返回一致结果
+    const filteredCached = scanAllConversationRequests(tempRoot, { minMtimeMs: (nowSec - 10 * 86400) * 1000 });
+    assert.equal(filteredCached.requests.length, 1);
+    assert.equal(filteredCached.requests[0].id, 'req-recent');
+
+    // 3) 不传 minMtimeMs 时仍返回全量
+    const full = scanAllConversationRequests(tempRoot);
+    assert.equal(full.conversationCount, 2);
+    assert.equal(full.requests.length, 2);
+
+    // 4) buildTitlebarClientSource 注入 __AGY_FAMILY_QUOTA_BUILD_STAMP
+    const src = buildTitlebarClientSource('0.7.5');
+    assert.ok(src.includes('globalThis.__AGY_FAMILY_QUOTA_VERSION="0.7.5";'));
+    assert.ok(/globalThis\.__AGY_FAMILY_QUOTA_BUILD_STAMP="0\.7\.5:\d+";/.test(src));
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
   }
 });
