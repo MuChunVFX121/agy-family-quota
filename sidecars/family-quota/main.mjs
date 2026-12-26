@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startFamilyQuotaWebUi } from '../../lib/web-ui.mjs';
@@ -6,11 +6,21 @@ import { startTitlebarIntegration } from '../../lib/titlebar-host.mjs';
 import { createSyncScheduler } from '../../lib/family-sync.mjs';
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const WATCH_FILES = [
-  join(pluginRoot, 'package.json'),
-  join(pluginRoot, 'lib', 'titlebar-client.js'),
-  join(pluginRoot, 'lib', 'web-ui.mjs')
-];
+
+function listWatchFiles() {
+  const files = [join(pluginRoot, 'package.json')];
+  try {
+    const libDir = join(pluginRoot, 'lib');
+    for (const name of readdirSync(libDir)) {
+      if (/\.(mjs|js)$/.test(name)) {
+        files.push(join(libDir, name));
+      }
+    }
+  } catch {}
+  return files;
+}
+
+const WATCH_FILES = listWatchFiles();
 
 function snapshotMtimes() {
   return WATCH_FILES.map(p => {

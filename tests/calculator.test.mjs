@@ -1840,13 +1840,20 @@ test('防传染与自动自愈：自动清洗伪重置、同步拒绝假第2+波
       }
     };
     const merged = mergeFamilyReports({
-      reports: [selfRep, peerInfected],
+      reports: [selfRep, peerInfected, {
+        v: 2,
+        memberId: 'c121ddec',
+        memberName: '副机',
+        generatedAtMs: now - 10_000,
+        weekKey: '2026-12-30',
+        pools: { gemini: { reset: resetTimeMs, start: fakeWave3Start, rem: 0.3067, at: now - 10_000, in: 0, cr: 0, out: 0, req: 0 } }
+      }],
       poolKey: 'gemini',
       metric: 'effective',
       trustedCycleStarts: { gemini: { resetTimeMs, cycleStartMs: wave2Start } }
     });
     assert.equal(merged.cycleStartMs, wave2Start);
-    assert.ok(Math.abs(merged.remainingFraction - 0.545) < 1e-6, '同波次内不应被队友滞后高剩余值覆盖');
+    assert.ok(Math.abs(merged.remainingFraction - 0.545) < 1e-6, '同波次内不应被滞后高值或偏离起点伪 low 值覆盖');
     const peerRow = merged.members.find(m => m.memberId === '4db2ec70');
     assert.equal(peerRow.staleInPool, false);
     assert.equal(peerRow.value, 1100);
@@ -1857,6 +1864,56 @@ test('防传染与自动自愈：自动清洗伪重置、同步拒绝假第2+波
     assert.ok(arcIds.includes('2026-12-30_r2'));
     assert.equal(arcIds.includes('2026-12-30_r3'), false);
     assert.equal(resolveCanonicalWeekKey([selfRep, peerInfected], selfRep.weekKey, store.readCycleResets()), '2026-12-30_r2');
+
+    // 5) 时间因果律回归：12/26 09:39 伪 sync 记录即使带 prevFraction/refillFraction，因无 baselineAtMs 且早于前波低点 17:20，必须被清洗与拒绝
+    const causalCleaned = sanitizeCycleResetRecords([
+      {
+        accountId: acctId,
+        poolKey: 'gemini',
+        resetTimeMs,
+        refillStartMs: wave2Start,
+        detectedAtMs: wave2Start + 3600_000,
+        baselineAtMs: Date.parse('2026-12-25T00:18:04+08:00'),
+        prevFraction: 0.3055492,
+        refillFraction: 0.9657,
+        latestLowFraction: 0.5339,
+        latestLowAtMs: Date.parse('2026-12-26T17:20:32+08:00'),
+        source: 'snapshot'
+      },
+      {
+        accountId: acctId,
+        poolKey: 'gemini',
+        resetTimeMs,
+        refillStartMs: fakeWave3Start,
+        detectedAtMs: Date.parse('2026-12-26T17:21:17+08:00'),
+        baselineAtMs: null,
+        prevFraction: 0.5339,
+        refillFraction: 0.9398,
+        latestLowFraction: 0.5339,
+        latestLowAtMs: Date.parse('2026-12-26T17:20:32+08:00'),
+        source: 'sync'
+      }
+    ]);
+    assert.equal(causalCleaned.length, 1);
+    assert.equal(causalCleaned[0].refillStartMs, wave2Start);
+
+    // 即使不传 localPools，因 c.minStart (09:39) <= latestLowAtMs (17:20)，syncSharedCycleResetsFromReports 仍必须拒绝
+    store.recordCycleReset(causalCleaned[0], now);
+    store.updateCycleResetLow({
+      accountId: acctId,
+      poolKey: 'gemini',
+      resetTimeMs,
+      fraction: 0.5339,
+      atMs: Date.parse('2026-12-26T17:20:32+08:00')
+    });
+    const causalChanged = syncSharedCycleResetsFromReports(
+      store,
+      [{ ...peerInfected, generatedAtMs: Date.parse('2026-12-26T17:21:17+08:00') }],
+      acctId,
+      Date.parse('2026-12-26T17:22:00+08:00')
+    );
+    assert.equal(causalChanged, false);
+    assert.equal(store.readCycleResets().length, 1);
   } finally {
     rmSync(fqDir, { recursive: true, force: true });
   }
