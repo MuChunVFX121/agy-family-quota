@@ -13,6 +13,7 @@ import {
   readMergedQuotaPools,
   isQuotaRefillJump,
   inferRefillStartMs,
+  sanitizeCycleResetRecords,
   WEEKLY_MS
 } from '../lib/powertools-reader.mjs';
 import {
@@ -1734,6 +1735,129 @@ test('跨天僵尸 checkpoint 回归：绝不误触发假第3波重置，真实�
     assert.equal(store.readCycleResets().length, 2);
   } finally {
     rmSync(ptDir, { recursive: true, force: true });
+    rmSync(fqDir, { recursive: true, force: true });
+  }
+});
+
+test('防传染与自动自愈：自动清洗伪重置、同步拒绝假第2+波、合并与归档不被孤立伪 start 劫持', () => {
+  const fqDir = mkdtempSync(join(tmpdir(), 'agy-fq-anti-infect-'));
+  try {
+    const resetTimeMs = Date.parse('2026-12-30T18:21:41+08:00');
+    const wave2Start = Date.parse('2026-12-25T08:26:00+08:00');
+    const fakeWave3Start = Date.parse('2026-12-26T09:39:00+08:00');
+    const acctId = hashAccountEmail('family@example.com');
+
+    // 1) 直接写入被污染的 cycle-resets.json（含 v0.7.5 同 prevFraction 伪记录 + 伪 sync 传染记录 + 真实二次重置）
+    writeFileSync(join(fqDir, 'cycle-resets.json'), JSON.stringify([
+      {
+        accountId: acctId,
+        poolKey: 'gemini',
+        resetTimeMs,
+        refillStartMs: wave2Start,
+        detectedAtMs: wave2Start + 3600_000,
+        prevFraction: 0.3055492,
+        refillFraction: 0.9657,
+        latestLowFraction: 0.7896,
+        latestLowAtMs: Date.parse('2026-12-26T09:55:50+08:00'),
+        source: 'snapshot'
+      },
+      {
+        accountId: acctId,
+        poolKey: 'gemini',
+        resetTimeMs,
+        refillStartMs: fakeWave3Start,
+        detectedAtMs: Date.parse('2026-12-26T10:03:20+08:00'),
+        prevFraction: null,
+        refillFraction: null,
+        source: 'sync'
+      },
+      {
+        accountId: acctId,
+        poolKey: 'gemini',
+        resetTimeMs,
+        refillStartMs: fakeWave3Start + 3600_000,
+        detectedAtMs: Date.parse('2026-12-26T11:00:00+08:00'),
+        baselineAtMs: null,
+        prevFraction: 0.3055492,
+        refillFraction: 0.7964,
+        source: 'snapshot'
+      }
+    ]));
+
+    // 验证 sanitizeCycleResetRecords 与 store.readCycleResets() 自动清洗并落盘
+    const store = createFamilyStore(fqDir);
+    const healed = store.readCycleResets();
+    assert.equal(healed.length, 1);
+    assert.equal(healed[0].refillStartMs, wave2Start);
+    const persistedAfterHeal = JSON.parse(readFileSync(join(fqDir, 'cycle-resets.json'), 'utf8'));
+    assert.equal(persistedAfterHeal.length, 1);
+
+    // 真实有回满证据的二次重置必须保留
+    const realWave3 = sanitizeCycleResetRecords([
+      healed[0],
+      {
+        accountId: acctId,
+        poolKey: 'gemini',
+        resetTimeMs,
+        refillStartMs: Date.parse('2026-12-27T10:00:00+08:00'),
+        detectedAtMs: Date.parse('2026-12-27T10:05:00+08:00'),
+        baselineAtMs: Date.parse('2026-12-26T09:55:50+08:00'),
+        prevFraction: 0.55,
+        refillFraction: 0.99,
+        source: 'snapshot'
+      }
+    ]);
+    assert.equal(realWave3.length, 2);
+
+    // 2) syncSharedCycleResetsFromReports：本机实测 0.545 未回满时，拒绝采纳队友传来的假 12/26 09:39（哪怕对方带旧 rem=0.9398）
+    const now = Date.parse('2026-12-26T17:00:00+08:00');
+    const peerInfected = {
+      v: 2,
+      memberId: '4db2ec70',
+      memberName: '打小皮',
+      generatedAtMs: now - 60_000,
+      weekKey: '2026-12-30',
+      pools: {
+        gemini: { reset: resetTimeMs, start: fakeWave3Start, rem: 0.9398, at: now - 60_000, in: 1000, cr: 0, out: 100, req: 10 }
+      }
+    };
+    const changed = syncSharedCycleResetsFromReports(store, [peerInfected], acctId, now, {
+      localPools: [{ key: 'gemini', remainingFraction: 0.545, lastSampleAtMs: now - 30_000 }]
+    });
+    assert.equal(changed, false, '本机实测未回满时必须拒绝采纳远程假第3波 start');
+    assert.equal(store.readCycleResets().length, 1);
+
+    // 3) mergeFamilyReports 传入 trustedCycleStarts：不被孤立伪 09:39 劫持为 _r3，且保留队友消耗
+    const selfRep = {
+      v: 2,
+      memberId: 'ffb48d3a',
+      accountId: acctId,
+      memberName: '沐春',
+      generatedAtMs: now,
+      weekKey: '2026-12-30_r2',
+      pools: {
+        gemini: { reset: resetTimeMs, start: wave2Start, rem: 0.545, at: now, in: 5000, cr: 0, out: 500, req: 50 }
+      }
+    };
+    const merged = mergeFamilyReports({
+      reports: [selfRep, peerInfected],
+      poolKey: 'gemini',
+      metric: 'effective',
+      trustedCycleStarts: { gemini: { resetTimeMs, cycleStartMs: wave2Start } }
+    });
+    assert.equal(merged.cycleStartMs, wave2Start);
+    assert.ok(Math.abs(merged.remainingFraction - 0.545) < 1e-6, '同波次内不应被队友滞后高剩余值覆盖');
+    const peerRow = merged.members.find(m => m.memberId === '4db2ec70');
+    assert.equal(peerRow.staleInPool, false);
+    assert.equal(peerRow.value, 1100);
+
+    // 4) persistCycleArchives & resolveCanonicalWeekKey：基于已确认锚点分档，不裂出 _r3.json
+    persistCycleArchives(store, [selfRep, peerInfected], selfRep, now);
+    const arcIds = store.listArchives().map(a => a.id);
+    assert.ok(arcIds.includes('2026-12-30_r2'));
+    assert.equal(arcIds.includes('2026-12-30_r3'), false);
+    assert.equal(resolveCanonicalWeekKey([selfRep, peerInfected], selfRep.weekKey, store.readCycleResets()), '2026-12-30_r2');
+  } finally {
     rmSync(fqDir, { recursive: true, force: true });
   }
 });
