@@ -1636,3 +1636,104 @@ test('会话扫描支持 minMtimeMs 过滤、eventsCache 缓存与 buildStamp �
     rmSync(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('跨天僵尸 checkpoint 回归：绝不误触发假第3波重置，真实二次回满仍正常识别', () => {
+  const ptDir = mkdtempSync(join(tmpdir(), 'agy-fq-zombie-pt-'));
+  const fqDir = mkdtempSync(join(tmpdir(), 'agy-fq-zombie-fq-'));
+  try {
+    const email = 'family@example.com';
+    const acctId = hashAccountEmail(email);
+    const resetTimeMs = Date.parse('2026-12-30T18:21:41+08:00');
+    const zombieAt = Date.parse('2026-12-25T00:18:04+08:00');
+    const morningRefillReq = Date.parse('2026-12-25T08:26:10+08:00');
+    const day1Obs = Date.parse('2026-12-25T08:58:54+08:00');
+    const day2Obs = Date.parse('2026-12-26T09:39:48+08:00');
+    const day3RefillObs = Date.parse('2026-12-27T10:00:00+08:00');
+
+    writeFileSync(join(ptDir, 'account-timeline.json'), JSON.stringify([
+      { email, sinceMs: resetTimeMs - WEEKLY_MS }
+    ]));
+    // 模拟 quota-samples.json 的 checkpoint 永久冻死在 12/25 00:18 frac=0.3055
+    writeFileSync(join(ptDir, 'quota-samples.json'), JSON.stringify([
+      {
+        id: `${email}::gemini-weekly`,
+        resetTimeMs,
+        active: true,
+        lastAt: day2Obs,
+        checkpoints: [{ atMs: zombieAt, fraction: 0.3055, observedTokens: 660_000_000, observedRequests: 3200 }]
+      }
+    ]));
+    writeFileSync(join(ptDir, 'quota-snapshots.json'), JSON.stringify({
+      [email]: {
+        email,
+        observedAt: day1Obs,
+        buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.9657, resetTimeMs }]
+      }
+    }));
+
+    const store = createFamilyStore(fqDir);
+    const requests = [
+      { id: 'r-old', billedAtMs: zombieAt - 1000, model: 'Gemini 4 Neon', inputTokens: 100000, cacheReadTokens: 0, outputTokens: 1000 },
+      { id: 'r-d1', billedAtMs: morningRefillReq, model: 'Gemini 4 Neon', inputTokens: 5000, cacheReadTokens: 0, outputTokens: 200 },
+      { id: 'r-d2', billedAtMs: day2Obs - 60_000, model: 'Gemini 4 Neon', inputTokens: 8000, cacheReadTokens: 0, outputTokens: 300 },
+      { id: 'r-d3', billedAtMs: day3RefillObs - 60_000, model: 'Gemini 4 Neon', inputTokens: 1000, cacheReadTokens: 0, outputTokens: 100 }
+    ];
+
+    // Day 1: 正确检测到第一次重置并写入 cycle-resets.json（refillEpoch = 2）
+    const m1 = readMergedQuotaPools({ pluginDataDir: fqDir, powertoolsDataDir: ptDir, targetAccountId: acctId, now: day1Obs, requests });
+    const g1 = m1.pools.find(p => p.key === 'gemini');
+    assert.ok(g1.detectedRefill);
+    assert.equal(g1.refillEpoch, 2);
+    store.recordCycleReset(g1.detectedRefill, day1Obs);
+
+    // Day 2: 过了 25 小时，剩余额度降到 0.7964（仍比旧僵尸点 0.3055 高 +0.49）
+    writeFileSync(join(ptDir, 'quota-snapshots.json'), JSON.stringify({
+      [email]: {
+        email,
+        observedAt: day2Obs,
+        buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.7964, resetTimeMs }]
+      }
+    }));
+    const m2 = readMergedQuotaPools({ pluginDataDir: fqDir, powertoolsDataDir: ptDir, targetAccountId: acctId, now: day2Obs, requests });
+    const g2 = m2.pools.find(p => p.key === 'gemini');
+    assert.equal(g2.detectedRefill, undefined, '绝不能拿旧波次僵尸 checkpoint 重复触发假重置');
+    assert.equal(g2.refillEpoch, 2);
+    assert.equal(g2.cycleStartMs, morningRefillReq - 1000);
+    assert.ok(g2.snapshotLowUpdate);
+    assert.equal(store.updateCycleResetLow(g2.snapshotLowUpdate), true);
+    assert.equal(store.readCycleResets()[0].latestLowFraction, 0.7964);
+
+    // 尝试强制写入带旧 baselineAtMs 的假重置也必须被 recordCycleReset 去重拦下
+    const dup = store.recordCycleReset({
+      accountId: acctId,
+      poolKey: 'gemini',
+      resetTimeMs,
+      refillStartMs: day2Obs - 1000,
+      detectedAtMs: day2Obs,
+      baselineAtMs: zombieAt,
+      prevFraction: 0.3055,
+      refillFraction: 0.7964
+    }, day2Obs);
+    assert.equal(dup.changed, false);
+    assert.equal(store.readCycleResets().length, 1);
+
+    // Day 3: 官方真的发生第二次回满（0.7964 -> 0.99），正确识别为第 3 波
+    writeFileSync(join(ptDir, 'quota-snapshots.json'), JSON.stringify({
+      [email]: {
+        email,
+        observedAt: day3RefillObs,
+        buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.99, resetTimeMs }]
+      }
+    }));
+    const m3 = readMergedQuotaPools({ pluginDataDir: fqDir, powertoolsDataDir: ptDir, targetAccountId: acctId, now: day3RefillObs, requests });
+    const g3 = m3.pools.find(p => p.key === 'gemini');
+    assert.ok(g3.detectedRefill, '真正的第二次回满必须被正确识别');
+    assert.equal(g3.refillEpoch, 3);
+    assert.equal(g3.detectedRefill.prevFraction, 0.7964);
+    store.recordCycleReset(g3.detectedRefill, day3RefillObs);
+    assert.equal(store.readCycleResets().length, 2);
+  } finally {
+    rmSync(ptDir, { recursive: true, force: true });
+    rmSync(fqDir, { recursive: true, force: true });
+  }
+});
